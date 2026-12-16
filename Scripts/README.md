@@ -1,38 +1,54 @@
 # ArtemisGag - Ethernet Connection Reminder
 
-A lightweight PowerShell utility and scheduled task that checks active network adapters at Windows logon and displays a clear reminder popup confirming whether you are connected via Ethernet or Wi-Fi.
+A lightweight, native Windows utility and scheduled task that checks active network adapters at Windows logon and displays a clear reminder dialog confirming whether you are connected via Ethernet or Wi-Fi.
 
 ---
 
-## Files
+## 📁 Repository & File Structure
 
-- **Script Location**: `C:\Users\ole_a\Scripts\ArtemisGag.ps1`
-- **Documentation**: `C:\Users\ole_a\Scripts\README.md`
-
----
-
-## Features
-
-- Detects all network adapters currently in an `Up` status.
-- Differentiates between wired Ethernet (802.3) and Wi-Fi / wireless connections.
-- Extracts adapter names, link speeds, and assigned IPv4 addresses.
-- Displays a native top-level Windows dialog box upon login.
-- Includes a 10-second task delay and a 3-second script buffer to allow network interfaces time to initialize after boot/logon.
+| File | Path | Description |
+| :--- | :--- | :--- |
+| **Standalone Executable** | `C:\Users\ole_a\Desktop\ArtemisGag.exe` | Compiled WinForms executable with embedded custom icon. |
+| **C# Source Code** | `C:\Users\ole_a\Scripts\ArtemisGag.cs` | Native C# source compiled via `csc.exe`. |
+| **PowerShell Script** | `C:\Users\ole_a\Scripts\ArtemisGag.ps1` | Equivalent PowerShell implementation. |
+| **Icon Asset** | `C:\Users\ole_a\Scripts\ArtemisGag.ico` | High-res 256x256 custom Ethernet & status badge icon. |
+| **Release Archive** | `C:\Users\ole_a\Scripts\ArtemisGag-v1.0.0-Archive.zip` | Packaged release bundle. |
 
 ---
 
-## Automated Task Setup
+## ⚙️ Features
 
-To register or re-register the scheduled task in Windows Task Scheduler, run the following command in PowerShell (`pwsh`):
+- **Network Detection**: Enumerates active adapters (`OperationalStatus.Up`) ignoring loopbacks and tunnels.
+- **Ethernet vs. Wi-Fi Classification**: Identifies wired 802.3 Ethernet vs. 802.11 Wi-Fi.
+- **Telemetry Readout**: Reports network interface name, link speed (Mbps/Gbps), and assigned IPv4 addresses.
+- **Logon Automation**: Starts silently at logon with a 10-second startup delay.
+- **No Console Window**: Compiles as a `/target:winexe` application for a native experience.
+
+---
+
+## 🔨 Building from Source
+
+To recompile `ArtemisGag.exe` from `ArtemisGag.cs` and `ArtemisGag.ico`:
 
 ```powershell
-$scriptPath = "$HOME\Scripts\ArtemisGag.ps1"
-$psPath = "C:\WINDOWS\System32\WindowsPowerShell\v1.0\powershell.exe"
+$csc = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+$src = "$HOME\Scripts\ArtemisGag.cs"
+$ico = "$HOME\Scripts\ArtemisGag.ico"
+$out = "$HOME\Desktop\ArtemisGag.exe"
 
-$action = New-ScheduledTaskAction `
-    -Execute $psPath `
-    -Argument "-WindowStyle Hidden -ExecutionPolicy Bypass -File `"$scriptPath`""
+& $csc /target:winexe /out:"$out" /win32icon:"$ico" /reference:System.Windows.Forms.dll /reference:System.Drawing.dll "$src"
+```
 
+---
+
+## 🚀 Automated Task Scheduler Setup
+
+To register or update the logon task:
+
+```powershell
+$exePath = "$HOME\Desktop\ArtemisGag.exe"
+
+$action = New-ScheduledTaskAction -Execute $exePath
 $trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
 $trigger.Delay = 'PT10S'
 
@@ -49,34 +65,14 @@ Register-ScheduledTask `
 
 ---
 
-## Manual Task Scheduler Configuration (GUI)
-
-1. Open **Task Scheduler** (`Win + R` -> `taskschd.msc`).
-2. Click **Create Task...** in the right panel.
-3. **General**:
-   - Name: `ArtemisGag`
-   - Select *Run only when user is logged on*.
-4. **Triggers**:
-   - Click **New...** -> Select *At log on*.
-   - Check *Delay task for* -> `10 seconds`.
-5. **Actions**:
-   - Click **New...** -> Select *Start a program*.
-   - Program/script: `C:\WINDOWS\System32\WindowsPowerShell\v1.0\powershell.exe`
-   - Add arguments: `-WindowStyle Hidden -ExecutionPolicy Bypass -File "C:\Users\ole_a\Scripts\ArtemisGag.ps1"`
-6. **Conditions**:
-   - Uncheck *Start the task only if the computer is on AC power*.
-7. Click **OK** to save.
-
----
-
-## Useful Commands
+## 🛠️ Management Commands
 
 ### Test Execution
 ```powershell
 Start-ScheduledTask -TaskName "ArtemisGag"
 ```
 
-### Check Status
+### Check Task Info
 ```powershell
 Get-ScheduledTask -TaskName "ArtemisGag" | Get-ScheduledTaskInfo
 ```

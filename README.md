@@ -9,6 +9,11 @@ An interactive 3D WebGL, Dirac spinor, metric decomposition, momentum tower, and
 An avant-garde, cubist interactive simulation exploring the entropic collapse of dogmatic structures, kinetic paradox economies, and macroeconomic identity arbitrage.
 - **Launch:** `Start-Process "C:\Users\ole_a\roller_skate_singularity_tycoon.html"`
 
+### 3. 🌐 ArtemisGag Network Monitor (`Scripts/ArtemisGag.cs` / `Desktop/ArtemisGag.exe`)
+A standalone utility and Windows logon task that verifies active network adapters on login and reminds you that you are connected via high-speed Ethernet (not Wi-Fi).
+- **Executable:** `C:\Users\ole_a\Desktop\ArtemisGag.exe`
+- **Documentation:** `Scripts/README.md`
+
 ---
 
 # ⚡ Rigour Mortis Skate Singularity Tycoon
