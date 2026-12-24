@@ -9,6 +9,7 @@ from genosis_biotech import (
     MAX_ROTATION_STRIKES,
     PRESETS,
     GenosisChassis,
+    import_blueprint,
 )
 
 
@@ -219,6 +220,133 @@ class TestPresets(unittest.TestCase):
             telemetry["cosmetics"]["paint_scheme"],
             PRESETS["rainbow_factory"].paint_scheme,
         )
+
+
+class TestFieldOperations(unittest.TestCase):
+    def setUp(self):
+        self.chassis = GenosisChassis()
+
+    def test_damage_reduces_and_floors(self):
+        self.assertEqual(self.chassis.apply_damage("frame", 1.0), 0.05)
+        self.assertEqual(self.chassis.apply_damage("viscera", 1.0), 0.1)
+        self.assertEqual(self.chassis.apply_damage("repulsor", 1.0), 0.0)
+        # Floors keep invariants intact even at maximum severity.
+        self.assertTrue(all(self.chassis.verify_system_invariants().values()))
+
+    def test_damage_invalid_target_raises(self):
+        with self.assertRaises(ValueError):
+            self.chassis.apply_damage("cranium", 0.5)
+
+    def test_damage_invalid_severity_raises(self):
+        for severity in (-0.1, 1.5):
+            with self.assertRaises(ValueError):
+                self.chassis.apply_damage("frame", severity)
+
+    def test_damage_degrades_deployment_checks(self):
+        self.chassis.apply_damage("repulsor", 0.9)
+        self.assertFalse(self.chassis.deploy("ZERO_G")["repulsor_online"])
+        rows = self.chassis.run_diagnostics()
+        self.assertTrue(any(r["status"] == "FAIL" for r in rows))
+
+    def test_field_repair_restores_certification(self):
+        for target in ("frame", "viscera", "repulsor"):
+            self.chassis.apply_damage(target, 0.8)
+        self.chassis.field_repair()
+        self.assertEqual(self.chassis.frame.integrity, 1.0)
+        self.assertEqual(self.chassis.viscera.viability, 1.0)
+        self.assertEqual(self.chassis.repulsor.output_pct, 100.0)
+        rows = self.chassis.run_diagnostics()
+        self.assertTrue(all(r["status"] == "PASS" for r in rows))
+
+    def test_mobility_modes_engage_by_default(self):
+        for mode in ("WALK", "HOVER", "ADHESION", "ZERO_G"):
+            with self.subTest(mode=mode):
+                self.assertTrue(self.chassis.engage_mobility(mode).engaged)
+
+    def test_mobility_denied_when_unpowered(self):
+        self.chassis.apply_damage("repulsor", 0.9)
+        self.assertFalse(self.chassis.engage_mobility("HOVER").engaged)
+        self.assertFalse(self.chassis.engage_mobility("ZERO_G").engaged)
+        self.assertTrue(self.chassis.engage_mobility("WALK").engaged)
+
+    def test_walk_denied_on_critical_frame_damage(self):
+        self.chassis.apply_damage("frame", 1.0)
+        self.assertFalse(self.chassis.engage_mobility("WALK").engaged)
+
+    def test_unknown_mobility_mode_raises(self):
+        with self.assertRaises(ValueError):
+            self.chassis.engage_mobility("TELEPORT")
+
+    def test_vocablator_bands_deliver(self):
+        audible = self.chassis.emit_utterance("Unit online.")
+        ultrasonic = self.chassis.emit_utterance("ping", band="ULTRASONIC")
+        self.assertTrue(audible.delivered)
+        self.assertEqual(audible.band, "AUDIBLE")
+        self.assertTrue(ultrasonic.delivered)
+        self.assertEqual(ultrasonic.length, 4)
+
+    def test_vocablator_offline_flag_and_invalid_input(self):
+        self.chassis.acoustics.ultrasonic_band = False
+        self.assertFalse(self.chassis.emit_utterance("ping", band="ULTRASONIC").delivered)
+        with self.assertRaises(ValueError):
+            self.chassis.emit_utterance("ping", band="INFRASONIC")
+        with self.assertRaises(ValueError):
+            self.chassis.emit_utterance("")
+
+    def test_event_log_records_operations(self):
+        self.chassis.apply_damage("frame", 0.3)
+        self.chassis.field_repair()
+        self.chassis.engage_mobility("HOVER")
+        self.chassis.emit_utterance("ping", band="ULTRASONIC")
+        self.assertGreaterEqual(len(self.chassis.event_log), 4)
+        self.assertIn("event_log", self.chassis.get_telemetry())
+
+
+class TestBlueprintImport(unittest.TestCase):
+    def _write_json(self, data) -> str:
+        fd, path = tempfile.mkstemp(suffix=".json")
+        os.close(fd)
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(data, fh)
+        return path
+
+    def test_import_roundtrip_preserves_state(self):
+        chassis = GenosisChassis(designation="ROUND-TRIP")
+        chassis.apply_preset("rainbow_factory")
+        chassis.apply_damage("frame", 0.3)
+        fd, path = tempfile.mkstemp(suffix=".json")
+        os.close(fd)
+        try:
+            chassis.export_blueprint(path)
+            restored = import_blueprint(path)
+            self.assertEqual(restored.designation, "ROUND-TRIP")
+            self.assertEqual(restored.cosmetics.preset, chassis.cosmetics.preset)
+            self.assertTrue(restored.arms.split_longitudinally)
+            self.assertEqual(restored.arms.equipped_weapons, chassis.arms.equipped_weapons)
+            self.assertAlmostEqual(restored.frame.integrity, chassis.frame.integrity)
+            self.assertTrue(all(restored.verify_system_invariants().values()))
+        finally:
+            os.remove(path)
+
+    def test_import_without_cosmetics_defaults_to_factory_standard(self):
+        data = GenosisChassis().get_telemetry()
+        data.pop("cosmetics")
+        path = self._write_json(data)
+        try:
+            restored = import_blueprint(path)
+            self.assertEqual(restored.cosmetics.preset, "FACTORY STANDARD")
+        finally:
+            os.remove(path)
+
+    def test_import_malformed_blueprint_raises(self):
+        data = GenosisChassis().get_telemetry()
+        data.pop("frame")
+        path = self._write_json(data)
+        try:
+            with self.assertRaises(ValueError):
+                import_blueprint(path)
+        finally:
+            os.remove(path)
 
 
 if __name__ == "__main__":

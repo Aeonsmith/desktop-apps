@@ -84,7 +84,42 @@ the preset invariant sweep in the test suite.
 
 ---
 
-## 3. Usage
+## 3. Field Operations
+
+### Battle damage & field repair
+`apply_damage(target, severity)` applies fractional damage (`0.0..1.0`) to the
+`frame`, `viscera`, or `repulsor`. Floors (integrity 0.05, viability 0.1) keep
+the unit restorable and system invariants intact — deployment checks and
+mobility requirements degrade instead. `field_repair()` restores all three
+subsystems to factory certification levels.
+
+### Mobility modes (`engage_mobility`)
+| Mode | Requirements |
+| :--- | :--- |
+| `WALK` | Frame integrity above 0.2 |
+| `HOVER` | Repulsor output ≥ 40%, hover capability |
+| `ADHESION` | Repulsor output ≥ 40%, leg adhesion + repulsor legs |
+| `ZERO_G` | Full `ZERO_G` deployment certification |
+
+Returns a `MobilityResult` with per-requirement checks; denied modes are
+logged, never silently ignored.
+
+### Vocablator emissions (`emit_utterance`)
+Projects text on the `AUDIBLE` (intelligible speech) or `ULTRASONIC`
+(Liltrasonic band) channel, returning an `EmissionResult`. Offline channels
+report `delivered=False`.
+
+### Event log & blueprint import
+Every damage, repair, mobility, emission, and rotation event is recorded in
+`event_log` (last 10 entries surface in telemetry and exports).
+`import_blueprint(path)` / `--import-blueprint` restores an exported unit —
+preset, loadout, damage state, and cosmetics — and re-verifies invariants.
+Malformed blueprints raise `ValueError`; pre-cosmetic exports fall back to
+`FACTORY STANDARD`.
+
+---
+
+## 4. Usage
 
 ```powershell
 # Blueprint + diagnostic sweep (stock frame)
@@ -98,6 +133,9 @@ python genosis_biotech.py --preset rainbow_factory --demo
 
 # Export the full engineering blueprint (incl. cosmetics) to JSON
 python genosis_biotech.py --preset doom --export blueprint.json
+
+# Restore a previously exported unit (preset, loadout, damage state)
+python genosis_biotech.py --import-blueprint blueprint.json
 ```
 
 Deployment certification covers `ATMOSPHERIC`, `VACUUM`, and `ZERO_G`
@@ -106,13 +144,14 @@ invariant verdict.
 
 ---
 
-## 4. Testing
+## 5. Testing
 
 ```powershell
 python test_genosis_biotech.py -v
 ```
 
-29 unit tests across five suites: arm mechanics, rotation governor, deployment
-& invariants, diagnostics & export, and presets (registry contents, per-preset
+44 unit tests across seven suites: arm mechanics, rotation governor, deployment
+& invariants, diagnostics & export, presets (registry contents, per-preset
 invariants, loadout resets on swap, case-insensitive lookup, telemetry
-cosmetics).
+cosmetics), field operations (damage floors, repair, mobility, vocablator,
+event log), and blueprint import round-trips.
