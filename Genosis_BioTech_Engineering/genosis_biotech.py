@@ -12,6 +12,7 @@ Usage:
     python genosis_biotech.py --export bp.json
     python genosis_biotech.py --import-blueprint bp.json  # Restore an exported unit
     python genosis_biotech.py --mission foundry_sweep --seed 42  # Run a mission
+    python genosis_biotech.py --merge-brains donor.json --anchor base  # Helix brain merge
 """
 
 import argparse
@@ -25,6 +26,8 @@ MANUFACTURER = "Genosis BioTech Engineering"
 CHASSIS_CLASS = "GENOSIS-CLASS COMBAT CYBORG"
 MAX_ROTATION_STRIKES = 20  # Hard governor limit: strikes per full arm rotation
 MIN_REPULSOR_OUTPUT_PCT = 40.0  # Below this, adhesion / zero-G ops are unsafe
+HELIX_RECESSIVE_RATE = 0.25  # Per-locus recessive crossover chance in a brain merge
+HELIX_LOCI = ("reflex_enhancement", "motor_enhancement", "cognitive_enhancement")
 
 
 @dataclass
@@ -126,6 +129,16 @@ class EmissionResult:
 
 
 @dataclass
+class HelixMergeResult:
+    """Outcome of a Spiral Helix brain merge (per-locus strand expression)."""
+    loci: Dict[str, str]     # Locus -> expressing parent ("BASE" / "DONOR")
+    stats: Dict[str, float]  # Locus -> expressed enhancement multiplier
+    anchor: str
+    seed: int
+    eyes_vacuum_sealed: bool
+
+
+@dataclass
 class EncounterWave:
     """One engagement wave: incoming intensity and strikes needed to clear."""
     threat_rating: float     # 0.0..1.0 incoming attack intensity
@@ -211,6 +224,7 @@ class GenosisChassis:
         self.cosmetics = CosmeticSuite()
         self.event_log: List[str] = []
         self.last_mission: Optional[Dict] = None
+        self.helix_lineage: Optional[Dict] = None
 
     # ------------------------------------------------------------------
     # Arm mechanics
@@ -372,6 +386,68 @@ class GenosisChassis:
         return preset
 
     # ------------------------------------------------------------------
+    # Spiral Helix brain merge
+    # ------------------------------------------------------------------
+    def helix_merge(self, donor: "GenosisChassis", anchor: str = "BASE",
+                    seed: int = 2008) -> HelixMergeResult:
+        """Splice two craniums into an heir brain along a spiral helix.
+
+        Loci are walked in helix order on alternating strands starting at the
+        anchor parent; each locus has a seeded recessive-crossover chance
+        (HELIX_RECESSIVE_RATE) of flipping to the other parent. Cranial scope
+        only: governor, crush force, and weapon loadout stay with the base
+        unit. Vacuum-sealed eyes require BOTH parents sealed (cert safety).
+        """
+        side = anchor.upper()
+        if side not in ("BASE", "DONOR"):
+            raise ValueError(f"Unknown anchor '{anchor}'. Use BASE or DONOR.")
+        base_designation = self.designation
+        donor_designation = donor.designation
+        parents = {"BASE": self, "DONOR": donor}
+        opposite = "DONOR" if side == "BASE" else "BASE"
+        rng = random.Random(seed)
+        loci: Dict[str, str] = {}
+        stats: Dict[str, float] = {}
+        for index, locus in enumerate(HELIX_LOCI):
+            strand = side if index % 2 == 0 else opposite
+            if rng.random() < HELIX_RECESSIVE_RATE:
+                strand = opposite if strand == side else side
+            loci[locus] = strand
+            stats[locus] = getattr(parents[strand].cranium, locus)
+            setattr(self.cranium, locus, stats[locus])
+        self.cranium.eyes_vacuum_sealed = (
+            self.cranium.eyes_vacuum_sealed and donor.cranium.eyes_vacuum_sealed
+        )
+        if not self.designation.endswith("-HEIR"):
+            self.designation = f"{self.designation}-HEIR"
+        self.cosmetics = CosmeticSuite(
+            preset="SPIRAL HELIX — Pride Heir",
+            paint_scheme="Twin-strand helix over ember-black plate",
+            mask_motif="Crowned death mask with twin mane ridges",
+            insignia="Twin-strand pride sigil",
+            voice_profile="Young sovereign over a twin chorus",
+        )
+        self.helix_lineage = {
+            "base_parent": base_designation,
+            "donor_parent": donor_designation,
+            "anchor": side,
+            "seed": seed,
+            "loci": dict(loci),
+        }
+        strand_report = " ".join(
+            f"{locus.split('_')[0]}<-{strand}" for locus, strand in loci.items()
+        )
+        self._log(f"helix: {strand_report} (anchor={side} seed={seed})")
+        self.verify_system_invariants()
+        return HelixMergeResult(
+            loci=loci,
+            stats=stats,
+            anchor=side,
+            seed=seed,
+            eyes_vacuum_sealed=self.cranium.eyes_vacuum_sealed,
+        )
+
+    # ------------------------------------------------------------------
     # Deployment & verification
     # ------------------------------------------------------------------
     def deploy(self, environment: str) -> Dict[str, bool]:
@@ -449,6 +525,7 @@ class GenosisChassis:
             "arms": {**asdict(self.arms), "weapon_slots": self.arms.weapon_slots},
             "event_log": self.event_log[-10:],
             "last_mission": self.last_mission,
+            "helix_lineage": self.helix_lineage,
         }
 
     def export_blueprint(self, path: str):
@@ -473,6 +550,7 @@ def import_blueprint(path: str) -> GenosisChassis:
         arms_data.pop("weapon_slots", None)  # Derived property, not a field
         chassis.arms = ArmAssembly(**arms_data)
         chassis.cosmetics = CosmeticSuite(**data.get("cosmetics", {}))
+        chassis.helix_lineage = data.get("helix_lineage")
     except (KeyError, TypeError) as err:
         raise ValueError(f"Malformed blueprint: {err}") from err
     chassis.verify_system_invariants()
@@ -632,6 +710,14 @@ MISSIONS: Dict[str, MissionSpec] = {
         repair_charges=1,
         seed=13,
     ),
+    # Volcanic forge-world trial: molten catwalks over lava flows.
+    "mustafar_forge": MissionSpec(
+        name="mustafar_forge",
+        environment="ATMOSPHERIC",
+        waves=[EncounterWave(0.45, 16), EncounterWave(0.5, 20), EncounterWave(0.55, 24), EncounterWave(0.65, 28)],
+        repair_charges=2,
+        seed=2006,
+    ),
 }
 
 
@@ -649,6 +735,21 @@ def render_mission_report(report: MissionReport):
     print(" [Event Log Excerpt]")
     for entry in report.event_log:
         print(f"   - {entry}")
+    print("=" * 78)
+
+
+def render_helix_report(chassis: GenosisChassis, donor: GenosisChassis,
+                        result: HelixMergeResult):
+    """House-style Spiral Helix merge debrief."""
+    print("=" * 78)
+    print(f" SPIRAL HELIX MERGE — {chassis.designation}  |  anchor {result.anchor}  |  seed {result.seed}")
+    print("=" * 78)
+    for locus, strand in result.loci.items():
+        name = locus.replace("_enhancement", "")
+        print(f" • {name:<10} <- {strand:<5} : x{result.stats[locus]:.1f}")
+    sealed = "YES" if result.eyes_vacuum_sealed else "NO (vacuum cert lost)"
+    print(f" • Eyes sealed : {sealed}")
+    print(f" • Donor unit  : {donor.designation}")
     print("=" * 78)
 
 
@@ -735,6 +836,12 @@ def main(argv=None):
     parser.add_argument("--import-blueprint", metavar="PATH", help="Restore a unit from exported JSON")
     parser.add_argument("--mission", choices=sorted(MISSIONS), help="Run a built-in mission scenario")
     parser.add_argument("--seed", type=int, help="Override the mission RNG seed")
+    parser.add_argument("--merge-brains", metavar="PATH",
+                        help="Merge a donor unit's cranium via Spiral Helix splice")
+    parser.add_argument("--anchor", choices=("base", "donor"), default="base",
+                        help="Dominant parent for the helix merge (default: base)")
+    parser.add_argument("--merge-seed", type=int, default=2008,
+                        help="Helix merge RNG seed (default: 2008)")
     args = parser.parse_args(argv)
 
     if args.import_blueprint:
@@ -745,6 +852,10 @@ def main(argv=None):
     if args.preset:
         chassis.apply_preset(args.preset)
         print(f"[*] Preset applied: {chassis.cosmetics.preset}")
+    if args.merge_brains:
+        donor = import_blueprint(args.merge_brains)
+        result = chassis.helix_merge(donor, anchor=args.anchor, seed=args.merge_seed)
+        render_helix_report(chassis, donor, result)
     if args.mission:
         spec = MISSIONS[args.mission]
         if args.seed is not None:
