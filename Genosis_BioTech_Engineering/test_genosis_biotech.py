@@ -1,5 +1,7 @@
 """Unit tests for the Genosis BioTech Engineering chassis engine."""
 
+import contextlib
+import io
 import json
 import os
 import tempfile
@@ -11,9 +13,13 @@ from genosis_biotech import (
     PRESETS,
     EncounterWave,
     GenosisChassis,
+    GuidanceFrame,
     MissionSimulator,
     MissionSpec,
+    coherence_loop,
     import_blueprint,
+    render_campaign_report,
+    render_guidance_frame,
 )
 
 
@@ -157,7 +163,10 @@ class TestDiagnosticsAndExport(unittest.TestCase):
 
 class TestPresets(unittest.TestCase):
     def test_registry_contains_all_themes(self):
-        self.assertEqual(set(PRESETS), {"doom", "hela", "rainbow_factory"})
+        self.assertEqual(
+            set(PRESETS),
+            {"doom", "hela", "rainbow_factory", "bane", "void_stalker"},
+        )
 
     def test_all_presets_hold_invariants_and_governor_cap(self):
         for key in PRESETS:
@@ -357,7 +366,7 @@ class TestMissions(unittest.TestCase):
     def test_registry_contains_builtin_scenarios(self):
         self.assertEqual(
             set(MISSIONS),
-            {"foundry_sweep", "hull_breach", "drift_salvage", "mustafar_forge"},
+            {"foundry_sweep", "hull_breach", "drift_salvage", "mustafar_forge", "void_recon"},
         )
 
     def test_deterministic_replay(self):
@@ -441,6 +450,107 @@ class TestMissions(unittest.TestCase):
         self.assertEqual(chassis.arms.equipped_weapons, [])
         MissionSimulator(chassis, MISSIONS["foundry_sweep"]).run()
         self.assertEqual(chassis.arms.equipped_weapons, ["Saber-I", "Saber-II"])
+
+
+class TestPipelineJack(unittest.TestCase):
+    def _hela(self):
+        chassis = GenosisChassis(designation="GEN-PJ")
+        chassis.apply_preset("hela")
+        return chassis
+
+    def test_pipeline_completes_and_totals(self):
+        report = self._hela().run_campaign(["foundry_sweep", "void_recon"])
+        self.assertEqual(report.final_status, "COMPLETED")
+        self.assertIsNone(report.halted_at)
+        self.assertEqual(report.skipped, [])
+        self.assertEqual(len(report.ops_run), 2)
+        self.assertEqual(report.waves_cleared, report.waves_total)
+        self.assertEqual(report.waves_total, 6)
+        self.assertEqual(report.total_strikes, sum(op.strikes_delivered for op in report.ops_run))
+        self.assertEqual(report.total_damage_events, sum(op.damage_events for op in report.ops_run))
+        self.assertEqual(report.total_repairs, sum(op.repairs_used for op in report.ops_run))
+
+    def test_damage_carries_between_ops(self):
+        grind = MissionSpec("pipeline_grind", "ATMOSPHERIC", [EncounterWave(0.6, 30)], 0, seed=5)
+        MISSIONS["pipeline_grind"] = grind
+        self.addCleanup(MISSIONS.pop, "pipeline_grind", None)
+        solo = GenosisChassis()
+        MissionSimulator(solo, grind).run()
+        chained = GenosisChassis()
+        report = chained.run_campaign(["pipeline_grind", "pipeline_grind"])
+        self.assertEqual(report.final_status, "COMPLETED")
+        # No repair charges: op 2 starts at op 1's battle-worn levels.
+        worn = (chained.frame.integrity, chained.viscera.viability, chained.repulsor.output_pct)
+        solo_levels = (solo.frame.integrity, solo.viscera.viability, solo.repulsor.output_pct)
+        self.assertTrue(all(c <= s for c, s in zip(worn, solo_levels)))
+        self.assertTrue(any(c < s for c, s in zip(worn, solo_levels)))
+        self.assertEqual(report.ops_run[1].damage_events, report.ops_run[0].damage_events)
+
+    def test_coolant_cycles_carry_across_ops(self):
+        chassis = GenosisChassis()
+        chassis.apply_preset("void_stalker")
+        report = chassis.run_campaign(["void_recon", "foundry_sweep"])
+        self.assertEqual(report.final_status, "COMPLETED")
+        self.assertEqual(report.total_strikes, 96)  # 48 + 48 across the op boundary
+        self.assertEqual(chassis.cycle_limit, 64)
+        self.assertEqual(chassis.coolant_cycles, 1)
+        self.assertEqual(chassis.strikes_since_coolant, 32)
+
+    def test_pipeline_deterministic_replay(self):
+        first = self._hela().run_campaign(["void_recon", "hull_breach"])
+        second = self._hela().run_campaign(["void_recon", "hull_breach"])
+        self.assertEqual(first, second)
+
+    def test_pipeline_halts_and_skips_tail(self):
+        chassis = GenosisChassis()
+        chassis.apply_damage("repulsor", 1.0)  # ZERO_G preflight cannot certify
+        report = chassis.run_campaign(["drift_salvage", "foundry_sweep"])
+        self.assertEqual(report.final_status, "HALTED")
+        self.assertEqual(report.halted_at, "drift_salvage")
+        self.assertEqual(report.skipped, ["foundry_sweep"])
+        self.assertEqual(report.ops_run[0].final_status, "ABORTED_PREFLIGHT")
+        self.assertEqual(report.total_strikes, 0)
+        self.assertEqual(report.waves_cleared, 0)
+        self.assertEqual(report.waves_total, 8)  # Skipped ops still count in the ledger
+
+    def test_unknown_mission_raises_before_any_op(self):
+        chassis = GenosisChassis()
+        with self.assertRaises(ValueError):
+            chassis.run_campaign(["foundry_sweep", "ghost_op"])
+        self.assertIsNone(chassis.last_mission)  # Whole pipeline rejected up front
+
+    def test_empty_pipeline_raises(self):
+        for keys in ([], ["  "]):
+            with self.assertRaises(ValueError):
+                GenosisChassis().run_campaign(keys)
+
+    def test_pipeline_keys_normalized(self):
+        report = GenosisChassis().run_campaign([" FOUNDRY_SWEEP "])
+        self.assertEqual(report.pipeline, ["foundry_sweep"])
+        self.assertEqual(report.final_status, "COMPLETED")
+
+    def test_single_op_matches_standalone_mission(self):
+        solo_unit = GenosisChassis()
+        solo = MissionSimulator(solo_unit, MISSIONS["foundry_sweep"]).run()
+        chained_unit = GenosisChassis()
+        chained = chained_unit.run_campaign(["foundry_sweep"])
+        op = chained.ops_run[0]
+        for attr in ("final_status", "waves_cleared", "strikes_delivered",
+                     "damage_events", "repairs_used", "seed"):
+            self.assertEqual(getattr(op, attr), getattr(solo, attr))
+        self.assertEqual(chained_unit.frame.integrity, solo_unit.frame.integrity)
+        self.assertEqual(chained_unit.repulsor.output_pct, solo_unit.repulsor.output_pct)
+
+    def test_campaign_render_markers(self):
+        chassis = GenosisChassis()
+        chassis.apply_damage("repulsor", 1.0)
+        report = chassis.run_campaign(["drift_salvage", "foundry_sweep"])
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer):
+            render_campaign_report(report)
+        output = buffer.getvalue()
+        for marker in ("PIPELINE JACK", "HALTED", "[Operation Ledger]", "SKIPPED"):
+            self.assertIn(marker, output)
 
 
 class TestHelixMerge(unittest.TestCase):
@@ -565,6 +675,211 @@ class TestHelixMerge(unittest.TestCase):
         self.assertEqual(report.final_status, "COMPLETED")
         self.assertEqual(report.waves_cleared, 4)
         self.assertEqual(report.strikes_delivered, 88)
+
+
+class TestDoctrine(unittest.TestCase):
+    def _heir(self):
+        base = GenosisChassis(designation="GEN-DOOM")
+        base.apply_preset("doom")
+        donor = GenosisChassis(designation="GEN-HEL")
+        donor.apply_preset("hela")
+        base.helix_merge(donor)
+        return base
+
+    def test_bane_stats_and_governor(self):
+        chassis = GenosisChassis()
+        chassis.apply_preset("bane")
+        self.assertEqual(chassis.talon_crush(), 120.0)
+        self.assertEqual(chassis.arms.equipped_weapons, ["Orbalisk Maul"])
+        self.assertEqual(chassis.cranium.motor_enhancement, 4.5)
+        result = chassis.execute_saber_rotation(strikes_requested=20)
+        self.assertEqual(result.strikes_delivered, 18)
+        self.assertTrue(result.governed)
+
+    def test_succession_chain_across_generations(self):
+        base = self._heir()
+        second_donor = GenosisChassis(designation="GEN-RF")
+        second_donor.apply_preset("rainbow_factory")
+        base.helix_merge(second_donor, seed=7)
+        chain = base.helix_lineage["succession"]
+        self.assertEqual([rec["generation"] for rec in chain], [1, 2])
+        self.assertEqual(chain[0]["base_parent"], "GEN-DOOM")
+        self.assertEqual(chain[1]["base_parent"], "GEN-DOOM-HEIR")
+        self.assertEqual(chain[1]["donor_parent"], "GEN-RF")
+        self.assertEqual(base.helix_lineage["seed"], 7)
+
+    def test_succession_records_have_exactly_two_parents(self):
+        base = self._heir()
+        base.helix_merge(GenosisChassis(designation="GEN-02"), seed=7)
+        for record in base.helix_lineage["succession"]:
+            self.assertEqual(
+                set(record),
+                {"generation", "base_parent", "donor_parent", "anchor", "seed"},
+            )
+
+    def test_succession_roundtrip(self):
+        base = self._heir()
+        base.helix_merge(GenosisChassis(designation="GEN-02"), seed=7)
+        fd, path = tempfile.mkstemp(suffix=".json")
+        os.close(fd)
+        try:
+            base.export_blueprint(path)
+            restored = import_blueprint(path)
+            self.assertEqual(
+                restored.helix_lineage["succession"],
+                base.helix_lineage["succession"],
+            )
+        finally:
+            os.remove(path)
+
+    def test_autonomy_deterministic(self):
+        first = GenosisChassis()
+        second = GenosisChassis()
+        a = first.run_autonomous_sortie(seed=2018)
+        b = second.run_autonomous_sortie(seed=2018)
+        self.assertEqual(a, b)
+        self.assertEqual(a.mission, "void_recon")
+        self.assertEqual(a.final_status, "COMPLETED")
+
+    def test_autonomy_seed_divergence(self):
+        a = GenosisChassis().run_autonomous_sortie(seed=2018)
+        b = GenosisChassis().run_autonomous_sortie(seed=42)
+        self.assertNotEqual(a.mission, b.mission)
+        self.assertEqual(b.mission, "drift_salvage")
+
+    def test_autonomy_logs_selection(self):
+        chassis = GenosisChassis()
+        report = chassis.run_autonomous_sortie(seed=2018)
+        self.assertIn(report.mission, MISSIONS)
+        self.assertIn(
+            f"autonomy: unit selected {report.mission}", chassis.event_log
+        )
+        self.assertEqual(chassis.last_mission["mission"], report.mission)
+
+    def test_guidance_default_aligns(self):
+        frame = GuidanceFrame()
+        self.assertTrue(all(frame.align_guidance().values()))
+        self.assertEqual(frame.lotus_z, -6.0)
+
+    def test_guidance_misalignment_raises(self):
+        with self.subTest(case="lotus"):
+            with self.assertRaises(AssertionError):
+                GuidanceFrame(lotus_z=-4.0).align_guidance()
+        with self.subTest(case="mirrored"):
+            with self.assertRaises(AssertionError):
+                GuidanceFrame(earth_base_z=-8.0).align_guidance()
+
+    def test_guidance_render_markers(self):
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer):
+            render_guidance_frame(GuidanceFrame())
+        output = buffer.getvalue()
+        for marker in ("[PINK]", "[BLUE]", "(@)", "Guidance channel : OPEN"):
+            self.assertIn(marker, output)
+
+
+class TestVoidStalker(unittest.TestCase):
+    def _stalker(self):
+        chassis = GenosisChassis(designation="GEN-VS")
+        chassis.apply_preset("void_stalker")
+        return chassis
+
+    def test_preset_stats_and_cosmetics(self):
+        c = self._stalker()
+        self.assertEqual(c.arms.max_rotation_strikes, 11)
+        self.assertEqual(c.talon_crush(), 47.7)
+        self.assertEqual(c.arms.equipped_weapons, ["Whisper Edge"])
+        self.assertEqual(c.cosmetics.voice_profile, "Liltrasonic whisper")
+        self.assertEqual(c.repulsor.throttle_cap_pct, 77.0)
+        self.assertEqual(c.repulsor.output_pct, 77.0)
+        self.assertEqual(c.cycle_limit, 64)
+
+    def test_silent_drop_keeps_mobility(self):
+        c = self._stalker()
+        self.assertTrue(c.engage_mobility("HOVER").engaged)
+        self.assertTrue(all(c.deploy("ZERO_G").values()))
+
+    def test_cycle_lock_exact_sixty_four(self):
+        c = self._stalker()
+        total = 0
+        for _ in range(5):
+            total += c.execute_saber_rotation(11).strikes_delivered
+        self.assertEqual(total, 55)
+        self.assertEqual(c.strikes_since_coolant, 55)
+        self.assertEqual(c.coolant_cycles, 0)
+        result = c.execute_saber_rotation(20)  # Governor 11, cycle remaining 9
+        self.assertEqual(result.strikes_delivered, 9)
+        self.assertEqual(total + result.strikes_delivered, 64)
+        self.assertEqual(c.coolant_cycles, 1)
+        self.assertEqual(c.strikes_since_coolant, 0)
+        self.assertTrue(any(e.startswith("coolant:") for e in c.event_log))
+        self.assertEqual(c.execute_saber_rotation(11).strikes_delivered, 11)
+
+    def test_mission_completes_under_cycle_lock(self):
+        c = self._stalker()
+        spec = MissionSpec("lock_trial", "ATMOSPHERIC", [EncounterWave(0.2, 80)], 2, seed=1)
+        report = MissionSimulator(c, spec).run()
+        self.assertEqual(report.final_status, "COMPLETED")
+        self.assertEqual(report.strikes_delivered, 80)
+        self.assertGreaterEqual(c.coolant_cycles, 1)
+
+    def test_field_repair_respects_throttle_cap(self):
+        c = self._stalker()
+        c.apply_damage("repulsor", 0.5)
+        c.field_repair()
+        self.assertEqual(c.repulsor.output_pct, 77.0)
+
+    def test_field_setting_valid_and_invalid(self):
+        c = GenosisChassis()
+        self.assertEqual(c.apply_field_setting(16, 88.0), "16-88")
+        self.assertEqual(c.arms.max_rotation_strikes, 16)
+        self.assertEqual(c.repulsor.output_pct, 88.0)
+        for strikes, throttle in ((21, 100.0), (0, 100.0), (12, 101.0), (12, -1.0)):
+            with self.assertRaises(ValueError):
+                c.apply_field_setting(strikes, throttle)
+
+    def test_choir_band_needs_both_channels(self):
+        c = GenosisChassis()
+        self.assertTrue(c.emit_utterance("We remember.", band="CHOIR").delivered)
+        c.acoustics.ultrasonic_band = False
+        self.assertFalse(c.emit_utterance("We remember.", band="CHOIR").delivered)
+
+    def test_coherence_loop_deterministic_and_gates(self):
+        a = coherence_loop(963.0, 100.0)
+        b = coherence_loop(963.0, 100.0)
+        self.assertEqual(a, b)
+        self.assertTrue(a.synchronicity)
+        self.assertFalse(a.dense_matter)
+        self.assertGreater(a.reflection, 0.0)
+        low = coherence_loop(10.0, 50.0)
+        self.assertTrue(low.dense_matter)
+        self.assertFalse(low.synchronicity)
+
+    def test_coherence_loop_invalid_inputs_raise(self):
+        for freq, coh in ((0.0, 100.0), (-5.0, 100.0), (963.0, 101.0), (963.0, -1.0)):
+            with self.assertRaises(ValueError):
+                coherence_loop(freq, coh)
+
+    def test_void_recon_registered_and_stalker_completes(self):
+        self.assertIn("void_recon", MISSIONS)
+        report = MissionSimulator(self._stalker(), MISSIONS["void_recon"]).run()
+        self.assertEqual(report.final_status, "COMPLETED")
+        self.assertEqual(report.waves_cleared, 3)
+
+    def test_cycle_telemetry_roundtrip(self):
+        c = self._stalker()
+        c.execute_saber_rotation(11)
+        fd, path = tempfile.mkstemp(suffix=".json")
+        os.close(fd)
+        try:
+            c.export_blueprint(path)
+            restored = import_blueprint(path)
+            self.assertEqual(restored.cycle_limit, 64)
+            self.assertEqual(restored.strikes_since_coolant, 11)
+            self.assertEqual(restored.repulsor.throttle_cap_pct, 77.0)
+            self.assertTrue(all(restored.verify_system_invariants().values()))
+        finally:
+            os.remove(path)
 
 
 if __name__ == "__main__":

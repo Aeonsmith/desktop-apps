@@ -13,14 +13,19 @@ Usage:
     python genosis_biotech.py --import-blueprint bp.json  # Restore an exported unit
     python genosis_biotech.py --mission foundry_sweep --seed 42  # Run a mission
     python genosis_biotech.py --merge-brains donor.json --anchor base  # Helix brain merge
+    python genosis_biotech.py --autonomous    # Unit picks and runs its own mission
+    python genosis_biotech.py --guidance      # Render the twin-pyramid guidance frame
+    python genosis_biotech.py --preset void_stalker --mission void_recon  # Covert op
+    python genosis_biotech.py --pipeline foundry_sweep,hull_breach  # Chain ops (Pipeline Jack)
 """
 
 import argparse
 import json
+import math
 import random
 import sys
 from dataclasses import asdict, dataclass, field, replace
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 MANUFACTURER = "Genosis BioTech Engineering"
 CHASSIS_CLASS = "GENOSIS-CLASS COMBAT CYBORG"
@@ -46,6 +51,7 @@ class RepulsorCore:
     """Internal repulsorlift propulsion (torso-mounted, limbs slaved)."""
     kind: str = "Internal repulsorlift"
     output_pct: float = 100.0
+    throttle_cap_pct: float = 100.0  # Field-setting ceiling; repairs restore to this
     hover_capable: bool = True
     zero_g_capable: bool = True
 
@@ -139,6 +145,71 @@ class HelixMergeResult:
 
 
 @dataclass
+class GuidanceFrame:
+    """Twin-pyramid meditation geometry: earth below, reception above.
+
+    The pink pyramid rises from the earth base to the shared apex at the
+    origin; the inverted blue pyramid mirrors it skyward. The sitter rests on
+    the red lotus one-third above the earth base. Geometry is invariant.
+    """
+    apex: Tuple[float, float, float] = (0.0, 0.0, 0.0)
+    earth_base_z: float = -9.0
+    receive_base_z: float = 9.0
+    lotus_z: float = -6.0  # One-third of the earth pyramid's height above base
+
+    def align_guidance(self) -> Dict[str, bool]:
+        """Assert the X/Y/Z geometry (subject = invariant, objects = state)."""
+        earth_height = self.apex[2] - self.earth_base_z
+        receive_height = self.receive_base_z - self.apex[2]
+        checks = {
+            "apex_at_origin": tuple(self.apex) == (0.0, 0.0, 0.0),
+            "pyramids_positive": earth_height > 0.0 and receive_height > 0.0,
+            "heights_mirrored": earth_height == receive_height,
+            "lotus_at_third": self.lotus_z == self.earth_base_z + earth_height / 3.0,
+        }
+        if not all(checks.values()):
+            raise AssertionError(f"Guidance frame misaligned: {checks}")
+        return checks
+
+
+@dataclass
+class CoherenceResult:
+    """Mirror Principle readout: heart -> brain -> field."""
+    frequency: float
+    coherence: float
+    heart_signal: float
+    brain_alignment: float
+    reflection: float
+    synchronicity: bool
+    dense_matter: bool
+
+
+def coherence_loop(frequency: float, coherence: float) -> CoherenceResult:
+    """Mirror Principle: heart (source) -> brain (align) -> field (reflect).
+
+    Deterministic replacement for the field-notes pseudo-code: a sine-derived
+    pulse, normalized alignment, and frequency-derived resistance (floored).
+    """
+    if frequency <= 0.0:
+        raise ValueError("Frequency must be positive.")
+    if not 0.0 <= coherence <= 100.0:
+        raise ValueError("Coherence must be within 0..100.")
+    heart_signal = (math.sin(frequency) + 1.0) / 2.0
+    brain_alignment = coherence / 100.0
+    resistance = max(0.05, 1.0 - min(frequency, 1000.0) / 1000.0)
+    reflection = heart_signal * brain_alignment / resistance
+    return CoherenceResult(
+        frequency=frequency,
+        coherence=coherence,
+        heart_signal=heart_signal,
+        brain_alignment=brain_alignment,
+        reflection=reflection,
+        synchronicity=coherence > 80.0,
+        dense_matter=frequency < 20.0,
+    )
+
+
+@dataclass
 class EncounterWave:
     """One engagement wave: incoming intensity and strikes needed to clear."""
     threat_rating: float     # 0.0..1.0 incoming attack intensity
@@ -183,6 +254,21 @@ class MissionReport:
 
 
 @dataclass
+class CampaignReport:
+    """Pipeline Jack debrief: chained ops flown by one persistent unit."""
+    pipeline: List[str]
+    ops_run: List[MissionReport]
+    skipped: List[str]
+    final_status: str  # COMPLETED / HALTED
+    halted_at: Optional[str]
+    waves_cleared: int
+    waves_total: int   # All pipeline waves, including skipped ops
+    total_strikes: int
+    total_damage_events: int
+    total_repairs: int
+
+
+@dataclass
 class CosmeticSuite:
     """Preset-driven finish, heraldry, and voice profile."""
     preset: str = "FACTORY STANDARD"
@@ -207,6 +293,8 @@ class ChassisPreset:
     rotation_strikes: int
     signature_weapons: List[str] = field(default_factory=list)
     auto_split: bool = False
+    throttle_cap_pct: float = 100.0  # Repulsor ceiling for field presets
+    cycle_limit: int = 0             # 0 = no cycle lock; else strikes per coolant cycle
 
 
 class GenosisChassis:
@@ -225,6 +313,9 @@ class GenosisChassis:
         self.event_log: List[str] = []
         self.last_mission: Optional[Dict] = None
         self.helix_lineage: Optional[Dict] = None
+        self.cycle_limit: int = 0
+        self.strikes_since_coolant: int = 0
+        self.coolant_cycles: int = 0
 
     # ------------------------------------------------------------------
     # Arm mechanics
@@ -263,6 +354,13 @@ class GenosisChassis:
         if strikes_requested < 0:
             raise ValueError("Strike count must be non-negative.")
         delivered = min(strikes_requested, self.arms.max_rotation_strikes)
+        if self.cycle_limit > 0:
+            # Cycle Lock clamps to the remaining budget, then auto-cools at the
+            # limit — delivery is never zero for a positive request.
+            delivered = min(delivered, self.cycle_limit - self.strikes_since_coolant)
+            self.strikes_since_coolant += delivered
+            if self.strikes_since_coolant >= self.cycle_limit:
+                self.coolant_cycle()
         self._log(f"rotation:{delivered}/{strikes_requested} strikes")
         return RotationResult(
             weapons_active=len(self.arms.equipped_weapons),
@@ -307,11 +405,34 @@ class GenosisChassis:
         return level
 
     def field_repair(self):
-        """Restore frame, viscera, and repulsor to factory certification levels."""
+        """Restore subsystems to certification levels (repulsor to its cap)."""
         self.frame.integrity = 1.0
         self.viscera.viability = 1.0
-        self.repulsor.output_pct = 100.0
+        self.repulsor.output_pct = self.repulsor.throttle_cap_pct
         self._log("field_repair: all subsystems restored")
+
+    def coolant_cycle(self):
+        """Servo lock + coolant flush: resets the strike-cycle budget."""
+        self.strikes_since_coolant = 0
+        self.coolant_cycles += 1
+        self._log(f"coolant: cycle lock @{self.cycle_limit} served — servos cooled")
+
+    def apply_field_setting(self, strikes: int, throttle_pct: float) -> str:
+        """Field setting NN-PP: governor strikes + repulsor throttle ceiling.
+
+        Factory ships 20-100; field commanders tune down for silent running
+        (e.g. 11-77). Never exceeds the certified 20-strike governor.
+        """
+        if not 1 <= strikes <= MAX_ROTATION_STRIKES:
+            raise ValueError(f"Strikes must be within 1..{MAX_ROTATION_STRIKES}.")
+        if not 0.0 <= throttle_pct <= 100.0:
+            raise ValueError("Throttle must be within 0..100.")
+        self.arms.max_rotation_strikes = strikes
+        self.repulsor.throttle_cap_pct = throttle_pct
+        self.repulsor.output_pct = min(self.repulsor.output_pct, throttle_pct)
+        self._log(f"field: setting {strikes}-{throttle_pct:g}")
+        self.verify_system_invariants()
+        return f"{strikes}-{throttle_pct:g}"
 
     def engage_mobility(self, mode: str) -> MobilityResult:
         """Attempt a locomotion mode: WALK, HOVER, ADHESION, or ZERO_G."""
@@ -344,6 +465,9 @@ class GenosisChassis:
             capable = self.acoustics.intelligible_speech
         elif key == "ULTRASONIC":
             capable = self.acoustics.ultrasonic_band
+        elif key == "CHOIR":
+            # Stacked harmonics: both channels must be online.
+            capable = self.acoustics.intelligible_speech and self.acoustics.ultrasonic_band
         else:
             raise ValueError(f"Unknown emission band '{band}'.")
         if not text:
@@ -375,6 +499,10 @@ class GenosisChassis:
         self.cranium.cognitive_enhancement = preset.cognitive
         self.legs.crush_force_kn = preset.crush_force_kn
         self.arms.max_rotation_strikes = preset.rotation_strikes
+        self.repulsor.throttle_cap_pct = preset.throttle_cap_pct
+        self.repulsor.output_pct = min(self.repulsor.output_pct, preset.throttle_cap_pct)
+        self.cycle_limit = preset.cycle_limit
+        self.strikes_since_coolant = 0
         # Loadout reset: shed all weapons before recombining limbs.
         self.arms.equipped_weapons.clear()
         self.interlock_arms()
@@ -427,12 +555,21 @@ class GenosisChassis:
             insignia="Twin-strand pride sigil",
             voice_profile="Young sovereign over a twin chorus",
         )
+        prior_chain = list((self.helix_lineage or {}).get("succession", []))
+        succession = prior_chain + [{
+            "generation": len(prior_chain) + 1,
+            "base_parent": base_designation,
+            "donor_parent": donor_designation,
+            "anchor": side,
+            "seed": seed,
+        }]
         self.helix_lineage = {
             "base_parent": base_designation,
             "donor_parent": donor_designation,
             "anchor": side,
             "seed": seed,
             "loci": dict(loci),
+            "succession": succession,  # Rule of Two ledger: two parents per generation
         }
         strand_report = " ".join(
             f"{locus.split('_')[0]}<-{strand}" for locus, strand in loci.items()
@@ -445,6 +582,65 @@ class GenosisChassis:
             anchor=side,
             seed=seed,
             eyes_vacuum_sealed=self.cranium.eyes_vacuum_sealed,
+        )
+
+    # ------------------------------------------------------------------
+    # Autonomy
+    # ------------------------------------------------------------------
+    def run_autonomous_sortie(self, seed: int = 2018) -> "MissionReport":
+        """The unit picks its own mission: seeded free will within invariants."""
+        rng = random.Random(seed)
+        choice = rng.choice(sorted(MISSIONS))
+        self._log(f"autonomy: unit selected {choice}")
+        return MissionSimulator(self, MISSIONS[choice]).run()
+
+    # ------------------------------------------------------------------
+    # Campaign pipeline
+    # ------------------------------------------------------------------
+    def run_campaign(self, mission_keys: List[str]) -> CampaignReport:
+        """Pipeline Jack: chain ops back-to-back with one persistent unit.
+
+        Damage, repairs-to-cap, loadout, and cycle-lock state carry between
+        ops; each op keeps its own seed. The first non-COMPLETED op halts
+        the pipeline and the remaining ops are skipped, never flown.
+        """
+        keys = [key.strip().lower() for key in mission_keys]
+        if not keys or any(not key for key in keys):
+            raise ValueError("Pipeline requires at least one mission key.")
+        for key in keys:
+            if key not in MISSIONS:
+                raise ValueError(
+                    f"Unknown mission '{key}'. Available: {', '.join(sorted(MISSIONS))}"
+                )
+        self._log(f"pipeline: jacked in — {' -> '.join(keys)}")
+        ops: List[MissionReport] = []
+        skipped: List[str] = []
+        halted_at: Optional[str] = None
+        status = "COMPLETED"
+        for key in keys:
+            if halted_at is not None:
+                skipped.append(key)
+                continue
+            report = MissionSimulator(self, MISSIONS[key]).run()
+            ops.append(report)
+            if report.final_status != "COMPLETED":
+                halted_at = key
+                status = "HALTED"
+        if halted_at is not None:
+            self._log(f"pipeline: halted at {halted_at} — {len(skipped)} op(s) skipped")
+        else:
+            self._log(f"pipeline: campaign {status} ({len(ops)} ops)")
+        return CampaignReport(
+            pipeline=keys,
+            ops_run=ops,
+            skipped=skipped,
+            final_status=status,
+            halted_at=halted_at,
+            waves_cleared=sum(op.waves_cleared for op in ops),
+            waves_total=sum(len(MISSIONS[key].waves) for key in keys),
+            total_strikes=sum(op.strikes_delivered for op in ops),
+            total_damage_events=sum(op.damage_events for op in ops),
+            total_repairs=sum(op.repairs_used for op in ops),
         )
 
     # ------------------------------------------------------------------
@@ -487,6 +683,8 @@ class GenosisChassis:
                 and self.cranium.cognitive_enhancement >= 1.0
             ),
             "organs_viable": self.viscera.viability > 0.0,
+            "throttle_cap_valid": 0.0 <= self.repulsor.throttle_cap_pct <= 100.0,
+            "cycle_lock_valid": self.cycle_limit >= 0,
         }
         if not all(invariants.values()):
             raise AssertionError(f"Chassis invariant violation detected: {invariants}")
@@ -526,6 +724,11 @@ class GenosisChassis:
             "event_log": self.event_log[-10:],
             "last_mission": self.last_mission,
             "helix_lineage": self.helix_lineage,
+            "cycle_lock": {
+                "limit": self.cycle_limit,
+                "strikes_since_coolant": self.strikes_since_coolant,
+                "coolant_cycles": self.coolant_cycles,
+            },
         }
 
     def export_blueprint(self, path: str):
@@ -551,6 +754,10 @@ def import_blueprint(path: str) -> GenosisChassis:
         chassis.arms = ArmAssembly(**arms_data)
         chassis.cosmetics = CosmeticSuite(**data.get("cosmetics", {}))
         chassis.helix_lineage = data.get("helix_lineage")
+        cycle = data.get("cycle_lock", {})
+        chassis.cycle_limit = cycle.get("limit", 0)
+        chassis.strikes_since_coolant = cycle.get("strikes_since_coolant", 0)
+        chassis.coolant_cycles = cycle.get("coolant_cycles", 0)
     except (KeyError, TypeError) as err:
         raise ValueError(f"Malformed blueprint: {err}") from err
     chassis.verify_system_invariants()
@@ -684,6 +891,30 @@ PRESETS: Dict[str, ChassisPreset] = {
         signature_weapons=["Spectra-I", "Spectra-II", "Spectra-III", "Spectra-IV"],
         auto_split=True,  # Factory throughput: all four grips online
     ),
+    "bane": ChassisPreset(
+        display_name="BANE — Carapace Warlord",
+        paint_scheme="Ember-veined gunmetal under living carapace",
+        mask_motif="Sealed carapace respirator mask",
+        insignia="Broken-chain sigil",
+        voice_profile="Resonant respirator baritone",
+        reflex=3.5, motor=4.5, cognitive=3.0,
+        crush_force_kn=120.0,  # Heaviest grasp in the registry
+        rotation_strikes=18,
+        signature_weapons=["Orbalisk Maul"],
+    ),
+    "void_stalker": ChassisPreset(
+        display_name="VOID STALKER — Override 1177",
+        paint_scheme="Darkened duranium, matte void-black",
+        mask_motif="Night/void tracking visor over death mask",
+        insignia="Blacked out",
+        voice_profile="Liltrasonic whisper",
+        reflex=3.0, motor=3.0, cognitive=2.0,
+        crush_force_kn=47.7,  # +6% over the factory grasp
+        rotation_strikes=11,  # No reset window: precision over volume
+        signature_weapons=["Whisper Edge"],
+        throttle_cap_pct=77.0,  # Silent drop
+        cycle_limit=64,  # 11x4 rotations + 20 reserve, then coolant
+    ),
 }
 
 
@@ -718,6 +949,14 @@ MISSIONS: Dict[str, MissionSpec] = {
         repair_charges=2,
         seed=2006,
     ),
+    # Covert vacuum insertion: silent-drop reconnaissance.
+    "void_recon": MissionSpec(
+        name="void_recon",
+        environment="VACUUM",
+        waves=[EncounterWave(0.3, 12), EncounterWave(0.35, 16), EncounterWave(0.4, 20)],
+        repair_charges=1,
+        seed=1177,
+    ),
 }
 
 
@@ -738,6 +977,29 @@ def render_mission_report(report: MissionReport):
     print("=" * 78)
 
 
+def render_campaign_report(report: CampaignReport):
+    """House-style Pipeline Jack campaign debrief dashboard."""
+    print("=" * 78)
+    print(f" CAMPAIGN REPORT — PIPELINE JACK  |  {len(report.pipeline)} ops")
+    print("=" * 78)
+    print(f" • Final status      : {report.final_status}")
+    if report.halted_at:
+        print(f" • Halted at         : {report.halted_at}")
+    print(f" • Waves cleared     : {report.waves_cleared}/{report.waves_total}")
+    print(f" • Strikes delivered : {report.total_strikes}")
+    print(f" • Damage events     : {report.total_damage_events}")
+    print(f" • Repairs used      : {report.total_repairs}")
+    print("-" * 78)
+    print(" [Operation Ledger]")
+    for index, op in enumerate(report.ops_run, start=1):
+        print(f"   {index}. {op.mission:<16} | {op.final_status:<17} | "
+              f"{op.waves_cleared}/{op.waves_total} waves | "
+              f"{op.strikes_delivered} strikes | {op.repairs_used} repairs")
+    for key in report.skipped:
+        print(f"   -. {key:<16} | SKIPPED")
+    print("=" * 78)
+
+
 def render_helix_report(chassis: GenosisChassis, donor: GenosisChassis,
                         result: HelixMergeResult):
     """House-style Spiral Helix merge debrief."""
@@ -750,6 +1012,40 @@ def render_helix_report(chassis: GenosisChassis, donor: GenosisChassis,
     sealed = "YES" if result.eyes_vacuum_sealed else "NO (vacuum cert lost)"
     print(f" • Eyes sealed : {sealed}")
     print(f" • Donor unit  : {donor.designation}")
+    print("=" * 78)
+
+
+def render_guidance_frame(frame: GuidanceFrame):
+    """House-style twin-pyramid guidance dashboard (geometry asserted)."""
+    frame.align_guidance()
+    print("=" * 78)
+    print(" GUIDANCE FRAME — TWIN PYRAMIDS  |  apex X=0 Y=0 Z=0")
+    print("=" * 78)
+    indent = " " * 24
+    width = 9
+    lotus_row = int(frame.apex[2] - frame.lotus_z)
+    for i in range(width, 0, -1):  # Inverted blue pyramid: reception
+        label = "  [BLUE] receive" if i == width else ""
+        print(f"{indent}{' ' * (width - i)}\\{'=' * (2 * i - 1)}/{label}")
+    print(f"{indent}{' ' * (width - 1)}X   <- shared apex (0, 0, 0)")
+    for i in range(1, width + 1):  # Upright pink pyramid: earth
+        body = "=" * (2 * i - 1)
+        label = ""
+        if i == lotus_row:
+            mid = len(body) // 2
+            body = body[: mid - 1] + "(@)" + body[mid + 2 :]
+            label = "  <- red lotus, sitter (@)"
+        elif i == width:
+            label = "  [PINK] earth"
+        print(f"{indent}{' ' * (width - i)}/{body}\\{label}")
+    print("-" * 78)
+    print(f" • Earth base Z   : {frame.earth_base_z}")
+    print(f" • Receive base Z : {frame.receive_base_z}")
+    print(f" • Lotus Z        : {frame.lotus_z} (one-third above earth base)")
+    print(" • Guidance channel : OPEN")
+    loop = coherence_loop(963.0, 100.0)
+    state = "SYNCHRONICITY" if loop.synchronicity else "SEEKING"
+    print(f" • Coherence        : {loop.frequency:g} Hz / {loop.coherence:g}% — {state}")
     print("=" * 78)
 
 
@@ -794,6 +1090,11 @@ def render_blueprint(chassis: GenosisChassis):
     print(f" • Weapons held   : {', '.join(a.equipped_weapons) if a.equipped_weapons else '(none)'}")
     print(f" • Rotation limit : {a.max_rotation_strikes} strikes max per rotation")
     print(f" • Talon crush    : {chassis.legs.crush_force_kn:.1f} kN")
+    if chassis.repulsor.throttle_cap_pct < 100.0 or chassis.cycle_limit > 0:
+        limit = chassis.cycle_limit or "OFF"
+        print(f" • Field setting  : {chassis.arms.max_rotation_strikes}-{chassis.repulsor.throttle_cap_pct:g}"
+              f" | cycle lock {limit}"
+              f" ({chassis.strikes_since_coolant} strikes, {chassis.coolant_cycles} cooled)")
     print("-" * 78)
     print(" [Diagnostic Sweep]")
     for row in chassis.run_diagnostics():
@@ -836,13 +1137,24 @@ def main(argv=None):
     parser.add_argument("--import-blueprint", metavar="PATH", help="Restore a unit from exported JSON")
     parser.add_argument("--mission", choices=sorted(MISSIONS), help="Run a built-in mission scenario")
     parser.add_argument("--seed", type=int, help="Override the mission RNG seed")
+    parser.add_argument("--pipeline", metavar="OPS",
+                        help="Pipeline Jack: comma-separated mission keys chained as one campaign")
     parser.add_argument("--merge-brains", metavar="PATH",
                         help="Merge a donor unit's cranium via Spiral Helix splice")
     parser.add_argument("--anchor", choices=("base", "donor"), default="base",
                         help="Dominant parent for the helix merge (default: base)")
     parser.add_argument("--merge-seed", type=int, default=2008,
                         help="Helix merge RNG seed (default: 2008)")
+    parser.add_argument("--autonomous", action="store_true",
+                        help="Let the unit choose and run its own mission (seed 2018)")
+    parser.add_argument("--guidance", action="store_true",
+                        help="Render the asserted twin-pyramid guidance frame")
     args = parser.parse_args(argv)
+
+    if args.pipeline and (args.mission or args.autonomous):
+        parser.error("--pipeline cannot be combined with --mission or --autonomous.")
+    if args.pipeline and args.seed is not None:
+        parser.error("--seed does not apply to --pipeline; each op uses its own seed.")
 
     if args.import_blueprint:
         chassis = import_blueprint(args.import_blueprint)
@@ -856,15 +1168,22 @@ def main(argv=None):
         donor = import_blueprint(args.merge_brains)
         result = chassis.helix_merge(donor, anchor=args.anchor, seed=args.merge_seed)
         render_helix_report(chassis, donor, result)
-    if args.mission:
+    if args.guidance:
+        render_guidance_frame(GuidanceFrame())
+    if args.pipeline:
+        render_campaign_report(chassis.run_campaign(args.pipeline.split(",")))
+    elif args.mission:
         spec = MISSIONS[args.mission]
         if args.seed is not None:
             spec = replace(spec, seed=args.seed)
         report = MissionSimulator(chassis, spec).run()
         render_mission_report(report)
+    elif args.autonomous:
+        sortie_seed = args.seed if args.seed is not None else 2018
+        render_mission_report(chassis.run_autonomous_sortie(seed=sortie_seed))
     elif args.demo:
         run_demo(chassis)
-    else:
+    elif not args.guidance:
         render_blueprint(chassis)
     if args.export:
         chassis.export_blueprint(args.export)
