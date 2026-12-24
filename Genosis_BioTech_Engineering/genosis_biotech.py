@@ -10,6 +10,7 @@ Usage:
     python genosis_biotech.py --demo          # Run combat systems demonstration
     python genosis_biotech.py --preset hela   # Apply themed preset (doom / hela / rainbow_factory)
     python genosis_biotech.py --export bp.json
+    python genosis_biotech.py --import-blueprint bp.json  # Restore an exported unit
 """
 
 import argparse
@@ -109,6 +110,20 @@ class RotationResult:
 
 
 @dataclass
+class MobilityResult:
+    mode: str
+    engaged: bool
+    requirements: Dict[str, bool]
+
+
+@dataclass
+class EmissionResult:
+    band: str
+    delivered: bool
+    length: int
+
+
+@dataclass
 class CosmeticSuite:
     """Preset-driven finish, heraldry, and voice profile."""
     preset: str = "FACTORY STANDARD"
@@ -148,6 +163,7 @@ class GenosisChassis:
         self.legs = LegAssembly()
         self.arms = ArmAssembly()
         self.cosmetics = CosmeticSuite()
+        self.event_log: List[str] = []
 
     # ------------------------------------------------------------------
     # Arm mechanics
@@ -186,6 +202,7 @@ class GenosisChassis:
         if strikes_requested < 0:
             raise ValueError("Strike count must be non-negative.")
         delivered = min(strikes_requested, self.arms.max_rotation_strikes)
+        self._log(f"rotation:{delivered}/{strikes_requested} strikes")
         return RotationResult(
             weapons_active=len(self.arms.equipped_weapons),
             strikes_requested=strikes_requested,
@@ -199,6 +216,80 @@ class GenosisChassis:
         if not (self.legs.talon_claws and self.legs.surface_adhesion):
             raise ValueError("Talon crush unavailable: claws or adhesion offline.")
         return self.legs.crush_force_kn
+
+    # ------------------------------------------------------------------
+    # Field operations
+    # ------------------------------------------------------------------
+    def _log(self, event: str):
+        self.event_log.append(event)
+
+    def apply_damage(self, target: str, severity: float) -> float:
+        """Apply fractional battle damage (0.0..1.0) to a subsystem.
+
+        Floors keep the unit restorable and invariants intact; deployment
+        checks and mobility requirements degrade instead.
+        """
+        if target not in ("frame", "viscera", "repulsor"):
+            raise ValueError(f"Unknown damage target '{target}'.")
+        if not 0.0 <= severity <= 1.0:
+            raise ValueError("Severity must be within 0.0..1.0.")
+        if target == "frame":
+            self.frame.integrity = max(0.05, self.frame.integrity * (1.0 - severity))
+            level = self.frame.integrity
+        elif target == "viscera":
+            self.viscera.viability = max(0.1, self.viscera.viability * (1.0 - severity))
+            level = self.viscera.viability
+        else:
+            self.repulsor.output_pct = max(0.0, self.repulsor.output_pct * (1.0 - severity))
+            level = self.repulsor.output_pct
+        self._log(f"damage:{target} severity={severity:.2f} -> {level:.2f}")
+        return level
+
+    def field_repair(self):
+        """Restore frame, viscera, and repulsor to factory certification levels."""
+        self.frame.integrity = 1.0
+        self.viscera.viability = 1.0
+        self.repulsor.output_pct = 100.0
+        self._log("field_repair: all subsystems restored")
+
+    def engage_mobility(self, mode: str) -> MobilityResult:
+        """Attempt a locomotion mode: WALK, HOVER, ADHESION, or ZERO_G."""
+        key = mode.upper()
+        powered = self.repulsor.output_pct >= MIN_REPULSOR_OUTPUT_PCT
+        modes = {
+            "WALK": {"legs_operational": self.frame.integrity > 0.2},
+            "HOVER": {
+                "repulsor_online": powered,
+                "hover_capable": self.repulsor.hover_capable,
+            },
+            "ADHESION": {
+                "repulsor_online": powered,
+                "surface_adhesion": self.legs.surface_adhesion,
+                "repulsor_legs": self.legs.repulsor_equipped,
+            },
+            "ZERO_G": self.deploy("ZERO_G"),
+        }
+        if key not in modes:
+            raise ValueError(f"Unknown mobility mode '{mode}'.")
+        requirements = modes[key]
+        result = MobilityResult(mode=key, engaged=all(requirements.values()), requirements=requirements)
+        self._log(f"mobility:{key} {'ENGAGED' if result.engaged else 'DENIED'}")
+        return result
+
+    def emit_utterance(self, text: str, band: str = "AUDIBLE") -> EmissionResult:
+        """Project speech through the Liltrasonic Vocablator on the given band."""
+        key = band.upper()
+        if key == "AUDIBLE":
+            capable = self.acoustics.intelligible_speech
+        elif key == "ULTRASONIC":
+            capable = self.acoustics.ultrasonic_band
+        else:
+            raise ValueError(f"Unknown emission band '{band}'.")
+        if not text:
+            raise ValueError("Utterance must be non-empty.")
+        result = EmissionResult(band=key, delivered=capable, length=len(text))
+        self._log(f"vocablator:{key} {'DELIVERED' if capable else 'OFFLINE'} ({len(text)} chars)")
+        return result
 
     # ------------------------------------------------------------------
     # Themed presets
@@ -309,12 +400,35 @@ class GenosisChassis:
             "viscera": asdict(self.viscera),
             "legs": asdict(self.legs),
             "arms": {**asdict(self.arms), "weapon_slots": self.arms.weapon_slots},
+            "event_log": self.event_log[-10:],
         }
 
     def export_blueprint(self, path: str):
         """Serialize the complete engineering blueprint to JSON."""
         with open(path, "w", encoding="utf-8") as fh:
             json.dump(self.get_telemetry(), fh, indent=2)
+
+
+def import_blueprint(path: str) -> GenosisChassis:
+    """Reconstruct a chassis from an exported blueprint JSON (round-trip)."""
+    with open(path, "r", encoding="utf-8") as fh:
+        data = json.load(fh)
+    try:
+        chassis = GenosisChassis(designation=data["designation"])
+        chassis.frame = SkeletalFrame(**data["frame"])
+        chassis.repulsor = RepulsorCore(**data["repulsor"])
+        chassis.acoustics = AcousticSuite(**data["acoustics"])
+        chassis.cranium = CranialAssembly(**data["cranium"])
+        chassis.viscera = VisceraPack(**data["viscera"])
+        chassis.legs = LegAssembly(**data["legs"])
+        arms_data = dict(data["arms"])
+        arms_data.pop("weapon_slots", None)  # Derived property, not a field
+        chassis.arms = ArmAssembly(**arms_data)
+        chassis.cosmetics = CosmeticSuite(**data.get("cosmetics", {}))
+    except (KeyError, TypeError) as err:
+        raise ValueError(f"Malformed blueprint: {err}") from err
+    chassis.verify_system_invariants()
+    return chassis
 
 
 # Themed presets: original homages to Doctor Doom, Hela, and the Rainbow Factory mythos.
@@ -419,6 +533,11 @@ def run_demo(chassis: GenosisChassis):
           f"(governor {'ENGAGED' if result.governed else 'idle'}, "
           f"retention {'HELD' if result.retention_held else 'LOST'})")
     print(f"    Talon crush rating: {chassis.talon_crush():.1f} kN")
+    hover = chassis.engage_mobility("HOVER")
+    print(f"    Repulsor hover: {'ENGAGED' if hover.engaged else 'DENIED'}")
+    call = chassis.emit_utterance("Genosis unit online.", band="ULTRASONIC")
+    print(f"    Vocablator burst: {call.band} ({call.length} chars, "
+          f"{'delivered' if call.delivered else 'offline'})")
     render_blueprint(chassis)
 
 
@@ -431,9 +550,14 @@ def main(argv=None):
     parser.add_argument("--preset", choices=sorted(PRESETS), help="Themed cosmetic/functional preset")
     parser.add_argument("--demo", action="store_true", help="Run combat systems demo")
     parser.add_argument("--export", metavar="PATH", help="Export blueprint JSON to PATH")
+    parser.add_argument("--import-blueprint", metavar="PATH", help="Restore a unit from exported JSON")
     args = parser.parse_args(argv)
 
-    chassis = GenosisChassis(designation=args.designation)
+    if args.import_blueprint:
+        chassis = import_blueprint(args.import_blueprint)
+        print(f"[*] Blueprint imported: {args.import_blueprint} (Unit: {chassis.designation})")
+    else:
+        chassis = GenosisChassis(designation=args.designation)
     if args.preset:
         chassis.apply_preset(args.preset)
         print(f"[*] Preset applied: {chassis.cosmetics.preset}")
@@ -448,4 +572,8 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    exit_code = main()
+    if getattr(sys, "frozen", False) and len(sys.argv) == 1:
+        # Double-clicked from the desktop: keep the blueprint on screen.
+        input("\nPress Enter to close the design bureau...")
+    sys.exit(exit_code)
