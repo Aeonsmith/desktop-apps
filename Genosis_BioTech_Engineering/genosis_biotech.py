@@ -11,13 +11,15 @@ Usage:
     python genosis_biotech.py --preset hela   # Apply themed preset (doom / hela / rainbow_factory)
     python genosis_biotech.py --export bp.json
     python genosis_biotech.py --import-blueprint bp.json  # Restore an exported unit
+    python genosis_biotech.py --mission foundry_sweep --seed 42  # Run a mission
 """
 
 import argparse
 import json
+import random
 import sys
-from dataclasses import asdict, dataclass, field
-from typing import Dict, List
+from dataclasses import asdict, dataclass, field, replace
+from typing import Dict, List, Optional
 
 MANUFACTURER = "Genosis BioTech Engineering"
 CHASSIS_CLASS = "GENOSIS-CLASS COMBAT CYBORG"
@@ -124,6 +126,50 @@ class EmissionResult:
 
 
 @dataclass
+class EncounterWave:
+    """One engagement wave: incoming intensity and strikes needed to clear."""
+    threat_rating: float     # 0.0..1.0 incoming attack intensity
+    evasion_difficulty: int  # Strikes required to clear the wave
+
+
+@dataclass
+class MissionSpec:
+    """A scripted multi-wave deployment in a certified environment."""
+    name: str
+    environment: str
+    waves: List[EncounterWave]
+    repair_charges: int = 1
+    seed: int = 42
+
+    def __post_init__(self):
+        if self.environment not in ("ATMOSPHERIC", "VACUUM", "ZERO_G"):
+            raise ValueError(f"Unknown mission environment '{self.environment}'.")
+        if not self.waves:
+            raise ValueError("Mission requires at least one encounter wave.")
+        if self.repair_charges < 0:
+            raise ValueError("Repair charges must be non-negative.")
+        for wave in self.waves:
+            if not 0.0 <= wave.threat_rating <= 1.0:
+                raise ValueError("Wave threat rating must be within 0.0..1.0.")
+            if wave.evasion_difficulty < 1:
+                raise ValueError("Wave evasion difficulty must be at least 1.")
+
+
+@dataclass
+class MissionReport:
+    mission: str
+    environment: str
+    seed: int
+    waves_total: int
+    waves_cleared: int
+    strikes_delivered: int
+    damage_events: int
+    repairs_used: int
+    final_status: str  # COMPLETED / ABORTED_PREFLIGHT / UNIT_DISABLED
+    event_log: List[str]
+
+
+@dataclass
 class CosmeticSuite:
     """Preset-driven finish, heraldry, and voice profile."""
     preset: str = "FACTORY STANDARD"
@@ -164,6 +210,7 @@ class GenosisChassis:
         self.arms = ArmAssembly()
         self.cosmetics = CosmeticSuite()
         self.event_log: List[str] = []
+        self.last_mission: Optional[Dict] = None
 
     # ------------------------------------------------------------------
     # Arm mechanics
@@ -401,6 +448,7 @@ class GenosisChassis:
             "legs": asdict(self.legs),
             "arms": {**asdict(self.arms), "weapon_slots": self.arms.weapon_slots},
             "event_log": self.event_log[-10:],
+            "last_mission": self.last_mission,
         }
 
     def export_blueprint(self, path: str):
@@ -429,6 +477,97 @@ def import_blueprint(path: str) -> GenosisChassis:
         raise ValueError(f"Malformed blueprint: {err}") from err
     chassis.verify_system_invariants()
     return chassis
+
+
+class MissionSimulator:
+    """Deterministic multi-wave engagement driver for a configured chassis.
+
+    A single seeded RNG drives all combat rolls: identical unit + spec + seed
+    reproduces an identical MissionReport.
+    """
+
+    DISABLED_FRAME_THRESHOLD = 0.2
+
+    def __init__(self, chassis: GenosisChassis, spec: MissionSpec):
+        self.chassis = chassis
+        self.spec = spec
+        self.rng = random.Random(spec.seed)
+
+    def _unit_disabled(self) -> bool:
+        return (
+            self.chassis.frame.integrity <= self.DISABLED_FRAME_THRESHOLD
+            and self.chassis.repulsor.output_pct < MIN_REPULSOR_OUTPUT_PCT
+        )
+
+    def _best_mobility(self) -> MobilityResult:
+        order = {
+            "ATMOSPHERIC": ("HOVER", "WALK"),
+            "VACUUM": ("ADHESION", "HOVER", "WALK"),
+            "ZERO_G": ("ZERO_G", "ADHESION"),
+        }[self.spec.environment]
+        for mode in order:
+            result = self.chassis.engage_mobility(mode)
+            if result.engaged:
+                return result
+        return result
+
+    def _needs_repair(self) -> bool:
+        c = self.chassis
+        return c.frame.integrity < 0.5 or c.viscera.viability < 0.5 or c.repulsor.output_pct < 50.0
+
+    def run(self) -> MissionReport:
+        c = self.chassis
+        c._log(f"mission:{self.spec.name} preflight {self.spec.environment}")
+        preflight = c.deploy(self.spec.environment)
+        waves_cleared = 0
+        strikes_total = 0
+        damage_events = 0
+        repairs_used = 0
+        if not all(preflight.values()):
+            status = "ABORTED_PREFLIGHT"
+        else:
+            if not c.arms.equipped_weapons:
+                c.equip_weapon("Saber-I")
+                c.equip_weapon("Saber-II")
+                c._log("armory: standard saber rack issued")
+            status = "COMPLETED"
+            for index, wave in enumerate(self.spec.waves, start=1):
+                mobility = self._best_mobility()
+                mitigation = 0.5 if mobility.engaged and mobility.mode != "WALK" else 1.0
+                remaining = wave.evasion_difficulty
+                while remaining > 0:
+                    rotation = c.execute_saber_rotation(strikes_requested=remaining)
+                    remaining -= rotation.strikes_delivered
+                    strikes_total += rotation.strikes_delivered
+                    severity = wave.threat_rating * self.rng.uniform(0.1, 0.4) * mitigation
+                    target = self.rng.choice(("frame", "viscera", "repulsor"))
+                    c.apply_damage(target, severity)
+                    damage_events += 1
+                    if self._unit_disabled():
+                        status = "UNIT_DISABLED"
+                        break
+                if status == "UNIT_DISABLED":
+                    break
+                waves_cleared += 1
+                c._log(f"mission: wave {index} cleared")
+                if self._needs_repair() and repairs_used < self.spec.repair_charges:
+                    c.field_repair()
+                    repairs_used += 1
+        report = MissionReport(
+            mission=self.spec.name,
+            environment=self.spec.environment,
+            seed=self.spec.seed,
+            waves_total=len(self.spec.waves),
+            waves_cleared=waves_cleared,
+            strikes_delivered=strikes_total,
+            damage_events=damage_events,
+            repairs_used=repairs_used,
+            final_status=status,
+            event_log=c.event_log[-15:],
+        )
+        c.last_mission = asdict(report)
+        c._log(f"mission:{self.spec.name} {status}")
+        return report
 
 
 # Themed presets: original homages to Doctor Doom, Hela, and the Rainbow Factory mythos.
@@ -468,6 +607,49 @@ PRESETS: Dict[str, ChassisPreset] = {
         auto_split=True,  # Factory throughput: all four grips online
     ),
 }
+
+
+# Built-in mission scenarios (original). Register custom missions the same way.
+MISSIONS: Dict[str, MissionSpec] = {
+    "foundry_sweep": MissionSpec(
+        name="foundry_sweep",
+        environment="ATMOSPHERIC",
+        waves=[EncounterWave(0.2, 12), EncounterWave(0.3, 16), EncounterWave(0.35, 20)],
+        repair_charges=2,
+        seed=42,
+    ),
+    "hull_breach": MissionSpec(
+        name="hull_breach",
+        environment="VACUUM",
+        waves=[EncounterWave(0.35, 14), EncounterWave(0.4, 18), EncounterWave(0.45, 20), EncounterWave(0.5, 24)],
+        repair_charges=2,
+        seed=7,
+    ),
+    "drift_salvage": MissionSpec(
+        name="drift_salvage",
+        environment="ZERO_G",
+        waves=[EncounterWave(0.5, 16), EncounterWave(0.55, 20), EncounterWave(0.6, 24), EncounterWave(0.65, 26), EncounterWave(0.7, 30)],
+        repair_charges=1,
+        seed=13,
+    ),
+}
+
+
+def render_mission_report(report: MissionReport):
+    """House-style mission debrief dashboard."""
+    print("=" * 78)
+    print(f" MISSION REPORT — {report.mission.upper()}  |  {report.environment}  |  seed {report.seed}")
+    print("=" * 78)
+    print(f" • Final status      : {report.final_status}")
+    print(f" • Waves cleared     : {report.waves_cleared}/{report.waves_total}")
+    print(f" • Strikes delivered : {report.strikes_delivered}")
+    print(f" • Damage events     : {report.damage_events}")
+    print(f" • Repairs used      : {report.repairs_used}")
+    print("-" * 78)
+    print(" [Event Log Excerpt]")
+    for entry in report.event_log:
+        print(f"   - {entry}")
+    print("=" * 78)
 
 
 def render_blueprint(chassis: GenosisChassis):
@@ -551,6 +733,8 @@ def main(argv=None):
     parser.add_argument("--demo", action="store_true", help="Run combat systems demo")
     parser.add_argument("--export", metavar="PATH", help="Export blueprint JSON to PATH")
     parser.add_argument("--import-blueprint", metavar="PATH", help="Restore a unit from exported JSON")
+    parser.add_argument("--mission", choices=sorted(MISSIONS), help="Run a built-in mission scenario")
+    parser.add_argument("--seed", type=int, help="Override the mission RNG seed")
     args = parser.parse_args(argv)
 
     if args.import_blueprint:
@@ -561,7 +745,13 @@ def main(argv=None):
     if args.preset:
         chassis.apply_preset(args.preset)
         print(f"[*] Preset applied: {chassis.cosmetics.preset}")
-    if args.demo:
+    if args.mission:
+        spec = MISSIONS[args.mission]
+        if args.seed is not None:
+            spec = replace(spec, seed=args.seed)
+        report = MissionSimulator(chassis, spec).run()
+        render_mission_report(report)
+    elif args.demo:
         run_demo(chassis)
     else:
         render_blueprint(chassis)

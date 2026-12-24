@@ -7,8 +7,12 @@ import unittest
 
 from genosis_biotech import (
     MAX_ROTATION_STRIKES,
+    MISSIONS,
     PRESETS,
+    EncounterWave,
     GenosisChassis,
+    MissionSimulator,
+    MissionSpec,
     import_blueprint,
 )
 
@@ -347,6 +351,93 @@ class TestBlueprintImport(unittest.TestCase):
                 import_blueprint(path)
         finally:
             os.remove(path)
+
+
+class TestMissions(unittest.TestCase):
+    def test_registry_contains_builtin_scenarios(self):
+        self.assertEqual(set(MISSIONS), {"foundry_sweep", "hull_breach", "drift_salvage"})
+
+    def test_deterministic_replay(self):
+        spec = MISSIONS["hull_breach"]
+        first = MissionSimulator(GenosisChassis(), spec).run()
+        second = MissionSimulator(GenosisChassis(), spec).run()
+        self.assertEqual(first, second)
+
+    def test_different_seeds_diverge(self):
+        base = MISSIONS["drift_salvage"]
+        from dataclasses import replace
+        a = MissionSimulator(GenosisChassis(), replace(base, seed=1)).run()
+        b = MissionSimulator(GenosisChassis(), replace(base, seed=999)).run()
+        self.assertNotEqual(a, b)
+
+    def test_stock_unit_completes_foundry_sweep(self):
+        report = MissionSimulator(GenosisChassis(), MISSIONS["foundry_sweep"]).run()
+        self.assertEqual(report.final_status, "COMPLETED")
+        self.assertEqual(report.waves_cleared, report.waves_total)
+
+    def test_preflight_abort_on_failed_certification(self):
+        chassis = GenosisChassis()
+        chassis.apply_damage("repulsor", 0.9)
+        report = MissionSimulator(chassis, MISSIONS["drift_salvage"]).run()
+        self.assertEqual(report.final_status, "ABORTED_PREFLIGHT")
+        self.assertEqual(report.waves_cleared, 0)
+        self.assertEqual(report.strikes_delivered, 0)
+
+    def test_repair_charge_accounting(self):
+        chassis = GenosisChassis()
+        chassis.apply_damage("frame", 0.6)  # Below half certification pre-mission
+        report = MissionSimulator(chassis, MISSIONS["foundry_sweep"]).run()
+        self.assertEqual(report.final_status, "COMPLETED")
+        self.assertEqual(report.repairs_used, 1)
+        self.assertLessEqual(report.repairs_used, MISSIONS["foundry_sweep"].repair_charges)
+
+    def test_unit_disabled_in_extreme_mission(self):
+        grinder = MissionSpec(
+            name="grinder",
+            environment="ATMOSPHERIC",
+            waves=[EncounterWave(1.0, 200)] * 6,
+            repair_charges=0,
+            seed=1,
+        )
+        report = MissionSimulator(GenosisChassis(), grinder).run()
+        self.assertEqual(report.final_status, "UNIT_DISABLED")
+        self.assertLess(report.waves_cleared, report.waves_total)
+
+    def test_governor_enforced_mid_mission(self):
+        chassis = GenosisChassis()
+        chassis.apply_preset("doom")  # 12-strike governor
+        gauntlet = MissionSpec("gauntlet", "ATMOSPHERIC", [EncounterWave(0.1, 30)], 0, seed=1)
+        report = MissionSimulator(chassis, gauntlet).run()
+        self.assertEqual(report.final_status, "COMPLETED")
+        self.assertEqual(report.strikes_delivered, 30)
+        for entry in chassis.event_log:
+            if entry.startswith("rotation:"):
+                delivered = int(entry.split(":")[1].split("/")[0])
+                self.assertLessEqual(delivered, 12)
+
+    def test_telemetry_includes_last_mission(self):
+        chassis = GenosisChassis()
+        self.assertIsNone(chassis.get_telemetry()["last_mission"])
+        MissionSimulator(chassis, MISSIONS["foundry_sweep"]).run()
+        self.assertEqual(chassis.get_telemetry()["last_mission"]["mission"], "foundry_sweep")
+
+    def test_invalid_specs_raise(self):
+        with self.assertRaises(ValueError):
+            MissionSpec("bad", "HYPERSPACE", [EncounterWave(0.5, 10)])
+        with self.assertRaises(ValueError):
+            MissionSpec("bad", "ATMOSPHERIC", [])
+        with self.assertRaises(ValueError):
+            MissionSpec("bad", "ATMOSPHERIC", [EncounterWave(1.5, 10)])
+        with self.assertRaises(ValueError):
+            MissionSpec("bad", "ATMOSPHERIC", [EncounterWave(0.5, 0)])
+        with self.assertRaises(ValueError):
+            MissionSpec("bad", "ATMOSPHERIC", [EncounterWave(0.5, 10)], repair_charges=-1)
+
+    def test_auto_armory_issues_standard_rack(self):
+        chassis = GenosisChassis()
+        self.assertEqual(chassis.arms.equipped_weapons, [])
+        MissionSimulator(chassis, MISSIONS["foundry_sweep"]).run()
+        self.assertEqual(chassis.arms.equipped_weapons, ["Saber-I", "Saber-II"])
 
 
 if __name__ == "__main__":
