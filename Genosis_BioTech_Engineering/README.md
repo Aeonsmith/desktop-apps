@@ -29,13 +29,16 @@ deterministic mission simulation, and Spiral Helix brain merging.
 ## 2. Preset System
 
 Presets are themed cosmetic + functional packages applied over the stock frame.
-Three presets ship in the `PRESETS` registry (original homage configurations):
+Six presets ship in the `PRESETS` registry (original homage configurations):
 
 | Key | Theme | Brain mods (reflex/motor/cognitive) | Talon crush | Governor | Signature loadout | Auto-split |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | `doom` | DOOM — Latverian Sovereign | 3.0 / 2.5 / **4.5** | 45 kN | **12** strikes | Regent Saber | No |
 | `hela` | HELA — Goddess of the Fallen | **4.0 / 4.0** / 2.0 | **90 kN** | 20 strikes | Necroblade-I, Necroblade-II | No |
 | `rainbow_factory` | RAINBOW FACTORY — Spectra Line | 3.0 / 3.5 / 2.0 | 45 kN | 20 strikes | Spectra-I … Spectra-IV | **Yes** |
+| `bane` | BANE — Carapace Warlord | 3.5 / **4.5** / 3.0 | **120 kN** | 18 strikes | Orbalisk Maul | No |
+| `void_stalker` | VOID STALKER — Override 1177 | 3.0 / 3.0 / 2.0 | 47.7 kN | **11** strikes | Whisper Edge | No |
+| `whale_corpse` | WHALE CORPSE — Abyssal Sovereign | 2.0 / 2.5 / **4.0** | 60 kN | **8** strikes | Marrow Requiem | No |
 
 Design intent:
 - **`doom`** — a precision duelist: maximum cognitive enhancement, a single
@@ -44,6 +47,16 @@ Design intent:
   crush force, twin blades at full rotation speed.
 - **`rainbow_factory`** — factory throughput: the LX-44 limbs auto-split
   longitudinally and all four grips come online with Spectra blades.
+- **`bane`** — siege brute under living carapace: the heaviest talon crush in
+  the registry (120 kN), a single Orbalisk Maul, and a sealed respirator mask.
+- **`void_stalker`** — covert field override `11-77`: whisper Vocablator,
+  blacked-out insignia, darkened duranium, 77% silent-drop throttle, and a
+  **64-strike Cycle Lock** (11×4 rotations + 20 reserve, then coolant).
+- **`whale_corpse`** — a whale-fall homage: the body that sinks and becomes
+  a kingdom (beggar consciousness to royal consciousness). The deliberate
+  leviathan: lowest governor in the registry (8), highest mind among the
+  field builds (×4.0), 55% long-descent throttle (still above the mobility
+  floor), whale-song CHOIR voice, and a **96-strike Cycle Lock** (8×12).
 
 ### Cosmetic fields
 
@@ -106,9 +119,22 @@ Returns a `MobilityResult` with per-requirement checks; denied modes are
 logged, never silently ignored.
 
 ### Vocablator emissions (`emit_utterance`)
-Projects text on the `AUDIBLE` (intelligible speech) or `ULTRASONIC`
-(Liltrasonic band) channel, returning an `EmissionResult`. Offline channels
-report `delivered=False`.
+Projects text on the `AUDIBLE` (intelligible speech), `ULTRASONIC`
+(Liltrasonic band), or `CHOIR` (stacked harmonics — requires **both** channels
+online) channel, returning an `EmissionResult`. Offline channels report
+`delivered=False`.
+
+### Field settings & Cycle Lock
+`apply_field_setting(strikes, throttle_pct)` tunes the `NN-PP` field code:
+governor strikes (1..20) plus a repulsor throttle ceiling (0..100%). Factory
+ships **20-100**; `11-77` is the Void Stalker silent-running unlock. Repairs
+restore the repulsor to its cap, never past it.
+
+**Cycle Lock** (`cycle_limit`, 0 = off) budgets strikes across rotations: at
+exactly the limit the servos auto-fire `coolant_cycle()` and the budget resets.
+Delivery is clamped to the remaining budget but never zero for a positive
+request, so missions can't stall under the lock. Cycle state (`limit`, strikes
+since coolant, cycles served) round-trips through telemetry and blueprints.
 
 ### Event log & blueprint import
 Every damage, repair, mobility, emission, and rotation event is recorded in
@@ -132,6 +158,7 @@ engagement and produces a deterministic `MissionReport`.
 | `hull_breach` | VACUUM | 4 | 2 | 7 |
 | `drift_salvage` | ZERO_G | 5 (high threat) | 1 | 13 |
 | `mustafar_forge` | ATMOSPHERIC (volcanic forge) | 4 (escalating) | 2 | 2006 |
+| `void_recon` | VACUUM (covert insertion) | 3 | 1 | 1177 |
 
 ### Engagement rules
 - **Preflight** — the mission environment must pass full `deploy()`
@@ -176,6 +203,29 @@ Example debrief (stock frame, `--mission foundry_sweep --seed 42`):
  • Repairs used      : 0
 ```
 
+### Autonomous sorties
+`run_autonomous_sortie(seed=2018)` / `--autonomous` lets the unit choose its
+own mission: a seeded `random.Random` picks from the registry, logs
+`autonomy: unit selected <key>`, and runs it through the normal simulator.
+Free will inside the invariants — same seed, same choice. The default seed
+(2018) selects `void_recon`; `--seed` overrides the choice, and combat then
+uses the chosen mission's own seed.
+
+### Campaign pipelines (Pipeline Jack)
+`run_campaign([keys])` / `--pipeline op1,op2,…` jacks one unit into chained
+ops flown back-to-back: damage, repairs-to-cap, loadout, and cycle-lock state
+**carry between ops** — no resets at the op boundary. Each op keeps its own
+default seed, so a campaign replay is deterministic.
+
+- Keys are validated up front (unknown or empty keys raise `ValueError`
+  before any op flies) and normalized (trimmed, case-insensitive).
+- The first non-`COMPLETED` op **halts** the pipeline; the remaining ops are
+  recorded as `SKIPPED`, never flown. Skipped ops still count toward the
+  ledger's total waves.
+- `--pipeline` cannot be combined with `--mission`, `--autonomous`, or `--seed`.
+- `CampaignReport` carries the per-op `MissionReport` ledger plus totals;
+  `render_campaign_report` prints the house-style campaign debrief.
+
 Custom missions register like presets:
 
 ```python
@@ -208,14 +258,35 @@ into an **heir brain** along a spiral helix.
 - **Safety** — vacuum-sealed eyes require *both* parents sealed; invariants are
   re-verified after the splice. **Cranial scope only:** governor, talon crush,
   and weapon loadout stay with the base unit; the donor is never modified.
-- **Succession** — the heir gains a `-HEIR` designation suffix and pride-heir
-  cosmetics. `helix_lineage` (parents, anchor, seed, loci map) is recorded in
-  telemetry and survives blueprint export/import.
+- **Succession (Rule of Two)** — the heir gains a `-HEIR` designation suffix
+  and pride-heir cosmetics. `helix_lineage` (parents, anchor, seed, loci map)
+  is recorded in telemetry and survives blueprint export/import. Repeated
+  merges append a `succession` ledger — one generation record per splice,
+  exactly two parents each: a master/apprentice dynasty, never more.
 
 Example: `doom` (base) × `hela` (donor), anchor BASE, seed 2008 →
 reflex x3.0 (doom), motor x4.0 (hela), cognitive x4.5 (doom) — a sovereign
 intellect with a goddess's motor speed. Trial the heir on `mustafar_forge`
 (seed 2006): the stock hybrid completes all 4 waves.
+
+### Guidance frame (X Y Z. Assert.)
+`GuidanceFrame` models the twin-pyramid meditation geometry: the pink pyramid
+rises from the earth base (Z = −9) to the shared apex at the origin; the
+inverted blue pyramid mirrors it skyward (Z = +9). The sitter rests on the red
+lotus exactly one-third above the earth base (Z = −6).
+
+`align_guidance()` asserts the geometry — apex at origin, positive mirrored
+heights, exact lotus third — and raises `AssertionError` on any violation,
+mirroring `verify_system_invariants()`. The subject is the invariant; the
+objects are the state. `--guidance` renders the frame in house dashboard style
+with the seated figure `(@)` and an open guidance channel.
+
+The **Mirror Principle** readout comes from `coherence_loop(frequency,
+coherence)`: heart (sine-derived pulse) → brain (normalized alignment) → field
+(reflection through frequency-derived resistance). Coherence above 80 unlocks
+`synchronicity`; frequency below 20 Hz flags `dense_matter`; invalid inputs
+raise `ValueError`. Deterministic — the guidance dashboard shows the 963 Hz /
+100% homage channel.
 
 ---
 
@@ -227,9 +298,6 @@ python genosis_biotech.py
 
 # Apply a themed preset
 python genosis_biotech.py --preset hela --designation GEN-HEL
-
-# Combat systems demonstration (quad-split, governed rotation)
-python genosis_biotech.py --preset rainbow_factory --demo
 
 # Export the full engineering blueprint (incl. cosmetics) to JSON
 python genosis_biotech.py --preset doom --export blueprint.json
@@ -245,6 +313,22 @@ python genosis_biotech.py --preset hela --mission drift_salvage
 python genosis_biotech.py --preset hela --designation GEN-HEL --export donor.json
 python genosis_biotech.py --preset doom --merge-brains donor.json --mission mustafar_forge
 python genosis_biotech.py --preset doom --merge-brains donor.json --anchor donor --merge-seed 7
+
+# Let the unit pick its own mission (seeded free will)
+python genosis_biotech.py --autonomous
+python genosis_biotech.py --preset bane --autonomous --seed 99
+
+# Render the asserted twin-pyramid guidance frame
+python genosis_biotech.py --guidance
+
+# Covert field op: silent drop, whisper channel, 64-strike cycle lock
+python genosis_biotech.py --preset void_stalker --mission void_recon
+
+# Pipeline Jack: chain ops as one campaign, unit state carries between ops
+python genosis_biotech.py --preset void_stalker --pipeline void_recon,foundry_sweep,hull_breach
+
+# Abyssal Sovereign: whale-song CHOIR, slow descent through zero-G salvage
+python genosis_biotech.py --preset whale_corpse --mission drift_salvage
 
 # Same missions from the packaged desktop build
 .\dist\Genosis_BioTech_Engineering\Genosis_BioTech_Engineering.exe --mission hull_breach --seed 7
@@ -262,11 +346,18 @@ invariant verdict.
 python test_genosis_biotech.py -v
 ```
 
-66 unit tests across nine suites: arm mechanics, rotation governor, deployment
-& invariants, diagnostics & export, presets (registry contents, per-preset
-invariants, loadout resets on swap, case-insensitive lookup, telemetry
-cosmetics), field operations (damage floors, repair, mobility, vocablator,
-event log), blueprint import round-trips, missions (deterministic replay,
-preflight aborts, repair accounting, governor enforcement, unit-disabled path),
-and helix merge (strand maps per anchor, recessive crossovers, determinism,
-eyes rule, lineage round-trips, heir forge trial).
+101 unit tests across thirteen suites: arm mechanics, rotation governor,
+deployment & invariants, diagnostics & export, presets (registry contents,
+per-preset invariants, loadout resets on swap, case-insensitive lookup,
+telemetry cosmetics), field operations (damage floors, repair, mobility,
+vocablator, event log), blueprint import round-trips, missions (deterministic
+replay, preflight aborts, repair accounting, governor enforcement,
+unit-disabled path), helix merge (strand maps per anchor, recessive
+crossovers, determinism, eyes rule, lineage round-trips, heir forge trial),
+doctrine (bane stats, succession ledger, autonomous sortie determinism,
+guidance geometry asserts), void stalker (11-77 field setting, exact
+64-strike cycle math, missions under lock, CHOIR band, coherence gates,
+cycle telemetry round-trips), pipeline jack (campaign totals, damage and
+coolant carryover, halt-and-skip ledger, deterministic replay, validation),
+and whale corpse (8-55 field posture, exact 96-strike cycle, CHOIR delivery,
+zero-G mobility under the reduced throttle, drift-salvage completion).
