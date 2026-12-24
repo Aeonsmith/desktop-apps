@@ -29,7 +29,7 @@ deterministic mission simulation, and Spiral Helix brain merging.
 ## 2. Preset System
 
 Presets are themed cosmetic + functional packages applied over the stock frame.
-Five presets ship in the `PRESETS` registry (original homage configurations):
+Six presets ship in the `PRESETS` registry (original homage configurations):
 
 | Key | Theme | Brain mods (reflex/motor/cognitive) | Talon crush | Governor | Signature loadout | Auto-split |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -38,6 +38,7 @@ Five presets ship in the `PRESETS` registry (original homage configurations):
 | `rainbow_factory` | RAINBOW FACTORY — Spectra Line | 3.0 / 3.5 / 2.0 | 45 kN | 20 strikes | Spectra-I … Spectra-IV | **Yes** |
 | `bane` | BANE — Carapace Warlord | 3.5 / **4.5** / 3.0 | **120 kN** | 18 strikes | Orbalisk Maul | No |
 | `void_stalker` | VOID STALKER — Override 1177 | 3.0 / 3.0 / 2.0 | 47.7 kN | **11** strikes | Whisper Edge | No |
+| `whale_corpse` | WHALE CORPSE — Abyssal Sovereign | 2.0 / 2.5 / **4.0** | 60 kN | **8** strikes | Marrow Requiem | No |
 
 Design intent:
 - **`doom`** — a precision duelist: maximum cognitive enhancement, a single
@@ -51,6 +52,11 @@ Design intent:
 - **`void_stalker`** — covert field override `11-77`: whisper Vocablator,
   blacked-out insignia, darkened duranium, 77% silent-drop throttle, and a
   **64-strike Cycle Lock** (11×4 rotations + 20 reserve, then coolant).
+- **`whale_corpse`** — a whale-fall homage: the body that sinks and becomes
+  a kingdom (beggar consciousness to royal consciousness). The deliberate
+  leviathan: lowest governor in the registry (8), highest mind among the
+  field builds (×4.0), 55% long-descent throttle (still above the mobility
+  floor), whale-song CHOIR voice, and a **96-strike Cycle Lock** (8×12).
 
 ### Cosmetic fields
 
@@ -293,9 +299,6 @@ python genosis_biotech.py
 # Apply a themed preset
 python genosis_biotech.py --preset hela --designation GEN-HEL
 
-# Combat systems demonstration (quad-split, governed rotation)
-python genosis_biotech.py --preset rainbow_factory --demo
-
 # Export the full engineering blueprint (incl. cosmetics) to JSON
 python genosis_biotech.py --preset doom --export blueprint.json
 
@@ -324,6 +327,9 @@ python genosis_biotech.py --preset void_stalker --mission void_recon
 # Pipeline Jack: chain ops as one campaign, unit state carries between ops
 python genosis_biotech.py --preset void_stalker --pipeline void_recon,foundry_sweep,hull_breach
 
+# Abyssal Sovereign: whale-song CHOIR, slow descent through zero-G salvage
+python genosis_biotech.py --preset whale_corpse --mission drift_salvage
+
 # Same missions from the packaged desktop build
 .\dist\Genosis_BioTech_Engineering\Genosis_BioTech_Engineering.exe --mission hull_breach --seed 7
 ```
@@ -340,7 +346,7 @@ invariant verdict.
 python test_genosis_biotech.py -v
 ```
 
-97 unit tests across twelve suites: arm mechanics, rotation governor,
+101 unit tests across thirteen suites: arm mechanics, rotation governor,
 deployment & invariants, diagnostics & export, presets (registry contents,
 per-preset invariants, loadout resets on swap, case-insensitive lookup,
 telemetry cosmetics), field operations (damage floors, repair, mobility,
@@ -351,5 +357,7 @@ crossovers, determinism, eyes rule, lineage round-trips, heir forge trial),
 doctrine (bane stats, succession ledger, autonomous sortie determinism,
 guidance geometry asserts), void stalker (11-77 field setting, exact
 64-strike cycle math, missions under lock, CHOIR band, coherence gates,
-cycle telemetry round-trips), and pipeline jack (campaign totals, damage and
-coolant carryover, halt-and-skip ledger, deterministic replay, validation).
+cycle telemetry round-trips), pipeline jack (campaign totals, damage and
+coolant carryover, halt-and-skip ledger, deterministic replay, validation),
+and whale corpse (8-55 field posture, exact 96-strike cycle, CHOIR delivery,
+zero-G mobility under the reduced throttle, drift-salvage completion).

@@ -7,7 +7,6 @@ propulsion, commanded by a modified organic brain, and armed with LX-44
 
 Usage:
     python genosis_biotech.py                 # Render blueprint + diagnostics
-    python genosis_biotech.py --demo          # Run combat systems demonstration
     python genosis_biotech.py --preset hela   # Apply themed preset (doom / hela / rainbow_factory)
     python genosis_biotech.py --export bp.json
     python genosis_biotech.py --import-blueprint bp.json  # Restore an exported unit
@@ -915,6 +914,20 @@ PRESETS: Dict[str, ChassisPreset] = {
         throttle_cap_pct=77.0,  # Silent drop
         cycle_limit=64,  # 11x4 rotations + 20 reserve, then coolant
     ),
+    # Whale-fall homage: the body that sinks and becomes a kingdom.
+    "whale_corpse": ChassisPreset(
+        display_name="WHALE CORPSE — Abyssal Sovereign",
+        paint_scheme="Bleached bone-ridge over abyssal matte",
+        mask_motif="Baleen-ribbed death mask",
+        insignia="Whale-fall crown of ribs",
+        voice_profile="Whale-song bass under stacked CHOIR harmonics",
+        reflex=2.0, motor=2.5, cognitive=4.0,
+        crush_force_kn=60.0,
+        rotation_strikes=8,  # The deliberate leviathan: lowest governor
+        signature_weapons=["Marrow Requiem"],
+        throttle_cap_pct=55.0,  # The long descent — still above the mobility floor
+        cycle_limit=96,  # 8x12 rotations; the fall feeds the deep for decades
+    ),
 }
 
 
@@ -1102,29 +1115,6 @@ def render_blueprint(chassis: GenosisChassis):
     print("=" * 78)
 
 
-def run_demo(chassis: GenosisChassis):
-    """Combat systems demonstration: split, quad-wield, governed rotation."""
-    print("\n[*] COMBAT SYSTEMS DEMONSTRATION")
-    chassis.arms.equipped_weapons.clear()  # Demo always uses the standard saber rack
-    slots = chassis.split_arms()
-    print(f"    LX-44 limbs split longitudinally -> {slots} weapon grips online")
-    for saber in ("Saber-I", "Saber-II", "Saber-III", "Saber-IV"):
-        chassis.equip_weapon(saber)
-    print(f"    Magnetic retention locked: {', '.join(chassis.arms.equipped_weapons)}")
-    result = chassis.execute_saber_rotation(strikes_requested=32)
-    print(f"    Rotation: requested {result.strikes_requested} strikes -> "
-          f"delivered {result.strikes_delivered} "
-          f"(governor {'ENGAGED' if result.governed else 'idle'}, "
-          f"retention {'HELD' if result.retention_held else 'LOST'})")
-    print(f"    Talon crush rating: {chassis.talon_crush():.1f} kN")
-    hover = chassis.engage_mobility("HOVER")
-    print(f"    Repulsor hover: {'ENGAGED' if hover.engaged else 'DENIED'}")
-    call = chassis.emit_utterance("Genosis unit online.", band="ULTRASONIC")
-    print(f"    Vocablator burst: {call.band} ({call.length} chars, "
-          f"{'delivered' if call.delivered else 'offline'})")
-    render_blueprint(chassis)
-
-
 def main(argv=None):
     parser = argparse.ArgumentParser(
         prog="genosis_biotech",
@@ -1132,7 +1122,6 @@ def main(argv=None):
     )
     parser.add_argument("--designation", default="GEN-01", help="Unit designation")
     parser.add_argument("--preset", choices=sorted(PRESETS), help="Themed cosmetic/functional preset")
-    parser.add_argument("--demo", action="store_true", help="Run combat systems demo")
     parser.add_argument("--export", metavar="PATH", help="Export blueprint JSON to PATH")
     parser.add_argument("--import-blueprint", metavar="PATH", help="Restore a unit from exported JSON")
     parser.add_argument("--mission", choices=sorted(MISSIONS), help="Run a built-in mission scenario")
@@ -1181,8 +1170,6 @@ def main(argv=None):
     elif args.autonomous:
         sortie_seed = args.seed if args.seed is not None else 2018
         render_mission_report(chassis.run_autonomous_sortie(seed=sortie_seed))
-    elif args.demo:
-        run_demo(chassis)
     elif not args.guidance:
         render_blueprint(chassis)
     if args.export:

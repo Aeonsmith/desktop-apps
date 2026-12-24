@@ -165,7 +165,7 @@ class TestPresets(unittest.TestCase):
     def test_registry_contains_all_themes(self):
         self.assertEqual(
             set(PRESETS),
-            {"doom", "hela", "rainbow_factory", "bane", "void_stalker"},
+            {"doom", "hela", "rainbow_factory", "bane", "void_stalker", "whale_corpse"},
         )
 
     def test_all_presets_hold_invariants_and_governor_cap(self):
@@ -880,6 +880,47 @@ class TestVoidStalker(unittest.TestCase):
             self.assertTrue(all(restored.verify_system_invariants().values()))
         finally:
             os.remove(path)
+
+
+class TestWhaleCorpse(unittest.TestCase):
+    def _sovereign(self):
+        chassis = GenosisChassis(designation="GEN-WC")
+        chassis.apply_preset("whale_corpse")
+        return chassis
+
+    def test_preset_stats_and_cosmetics(self):
+        c = self._sovereign()
+        self.assertEqual(c.arms.max_rotation_strikes, 8)
+        self.assertEqual(c.cranium.cognitive_enhancement, 4.0)
+        self.assertEqual(c.talon_crush(), 60.0)
+        self.assertEqual(c.arms.equipped_weapons, ["Marrow Requiem"])
+        self.assertEqual(c.repulsor.throttle_cap_pct, 55.0)
+        self.assertEqual(c.repulsor.output_pct, 55.0)
+        self.assertEqual(c.cycle_limit, 96)
+
+    def test_long_descent_keeps_mobility_and_choir(self):
+        c = self._sovereign()
+        self.assertTrue(c.engage_mobility("HOVER").engaged)
+        self.assertTrue(all(c.deploy("ZERO_G").values()))
+        self.assertTrue(c.emit_utterance("The fall feeds the deep.", band="CHOIR").delivered)
+
+    def test_cycle_lock_ninety_six_exact(self):
+        c = self._sovereign()
+        total = 0
+        for _ in range(11):
+            total += c.execute_saber_rotation(8).strikes_delivered
+        self.assertEqual(total, 88)
+        self.assertEqual(c.coolant_cycles, 0)
+        total += c.execute_saber_rotation(8).strikes_delivered
+        self.assertEqual(total, 96)  # 8x12 rotations, then the fall rests
+        self.assertEqual(c.coolant_cycles, 1)
+        self.assertEqual(c.strikes_since_coolant, 0)
+
+    def test_sovereign_completes_drift_salvage(self):
+        report = MissionSimulator(self._sovereign(), MISSIONS["drift_salvage"]).run()
+        self.assertEqual(report.final_status, "COMPLETED")
+        self.assertEqual(report.waves_cleared, 5)
+        self.assertEqual(report.strikes_delivered, 116)
 
 
 if __name__ == "__main__":
