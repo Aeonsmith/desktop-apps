@@ -4,8 +4,8 @@
 
 A fictional design-bureau application that models a combat cyborg chassis as an
 interactive engineering blueprint: subsystem dataclasses, combat mechanics,
-deployment certification, invariant verification, a themed preset system, and
-deterministic mission simulation.
+deployment certification, invariant verification, a themed preset system,
+deterministic mission simulation, and Spiral Helix brain merging.
 
 ---
 
@@ -131,6 +131,7 @@ engagement and produces a deterministic `MissionReport`.
 | `foundry_sweep` | ATMOSPHERIC | 3 | 2 | 42 |
 | `hull_breach` | VACUUM | 4 | 2 | 7 |
 | `drift_salvage` | ZERO_G | 5 (high threat) | 1 | 13 |
+| `mustafar_forge` | ATMOSPHERIC (volcanic forge) | 4 (escalating) | 2 | 2006 |
 
 ### Engagement rules
 - **Preflight** — the mission environment must pass full `deploy()`
@@ -191,7 +192,34 @@ MISSIONS["my_op"] = MissionSpec(
 
 ---
 
-## 5. Usage
+## 5. Spiral Helix Merge
+
+`helix_merge(donor, anchor="BASE", seed=2008)` splices two chassis craniums
+into an **heir brain** along a spiral helix.
+
+### Genetics model
+- **Loci walk** — `reflex`, `motor`, `cognitive` are read in helix order on
+  alternating strands, starting on the anchor parent's strand.
+- **Anchor dominance** — the anchor (`BASE` or `DONOR`) owns the starting
+  strand majority; each locus has a seeded **25% recessive crossover**
+  (`HELIX_RECESSIVE_RATE`) that flips expression to the other parent.
+- **Determinism** — same parents + anchor + seed → identical `HelixMergeResult`
+  (strand map + expressed stats). Default seed **2008**.
+- **Safety** — vacuum-sealed eyes require *both* parents sealed; invariants are
+  re-verified after the splice. **Cranial scope only:** governor, talon crush,
+  and weapon loadout stay with the base unit; the donor is never modified.
+- **Succession** — the heir gains a `-HEIR` designation suffix and pride-heir
+  cosmetics. `helix_lineage` (parents, anchor, seed, loci map) is recorded in
+  telemetry and survives blueprint export/import.
+
+Example: `doom` (base) × `hela` (donor), anchor BASE, seed 2008 →
+reflex x3.0 (doom), motor x4.0 (hela), cognitive x4.5 (doom) — a sovereign
+intellect with a goddess's motor speed. Trial the heir on `mustafar_forge`
+(seed 2006): the stock hybrid completes all 4 waves.
+
+---
+
+## 6. Usage
 
 ```powershell
 # Blueprint + diagnostic sweep (stock frame)
@@ -213,6 +241,11 @@ python genosis_biotech.py --import-blueprint blueprint.json
 python genosis_biotech.py --mission foundry_sweep --seed 42
 python genosis_biotech.py --preset hela --mission drift_salvage
 
+# Breed two brains: export a donor, splice it into a doom unit, trial the heir
+python genosis_biotech.py --preset hela --designation GEN-HEL --export donor.json
+python genosis_biotech.py --preset doom --merge-brains donor.json --mission mustafar_forge
+python genosis_biotech.py --preset doom --merge-brains donor.json --anchor donor --merge-seed 7
+
 # Same missions from the packaged desktop build
 .\dist\Genosis_BioTech_Engineering\Genosis_BioTech_Engineering.exe --mission hull_breach --seed 7
 ```
@@ -223,15 +256,17 @@ invariant verdict.
 
 ---
 
-## 6. Testing
+## 7. Testing
 
 ```powershell
 python test_genosis_biotech.py -v
 ```
 
-55 unit tests across eight suites: arm mechanics, rotation governor, deployment
+66 unit tests across nine suites: arm mechanics, rotation governor, deployment
 & invariants, diagnostics & export, presets (registry contents, per-preset
 invariants, loadout resets on swap, case-insensitive lookup, telemetry
 cosmetics), field operations (damage floors, repair, mobility, vocablator,
-event log), blueprint import round-trips, and missions (deterministic replay,
-preflight aborts, repair accounting, governor enforcement, unit-disabled path).
+event log), blueprint import round-trips, missions (deterministic replay,
+preflight aborts, repair accounting, governor enforcement, unit-disabled path),
+and helix merge (strand maps per anchor, recessive crossovers, determinism,
+eyes rule, lineage round-trips, heir forge trial).

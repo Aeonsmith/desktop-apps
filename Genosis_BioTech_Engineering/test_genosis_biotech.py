@@ -355,7 +355,10 @@ class TestBlueprintImport(unittest.TestCase):
 
 class TestMissions(unittest.TestCase):
     def test_registry_contains_builtin_scenarios(self):
-        self.assertEqual(set(MISSIONS), {"foundry_sweep", "hull_breach", "drift_salvage"})
+        self.assertEqual(
+            set(MISSIONS),
+            {"foundry_sweep", "hull_breach", "drift_salvage", "mustafar_forge"},
+        )
 
     def test_deterministic_replay(self):
         spec = MISSIONS["hull_breach"]
@@ -438,6 +441,130 @@ class TestMissions(unittest.TestCase):
         self.assertEqual(chassis.arms.equipped_weapons, [])
         MissionSimulator(chassis, MISSIONS["foundry_sweep"]).run()
         self.assertEqual(chassis.arms.equipped_weapons, ["Saber-I", "Saber-II"])
+
+
+class TestHelixMerge(unittest.TestCase):
+    def _parents(self):
+        base = GenosisChassis(designation="GEN-DOOM")
+        base.apply_preset("doom")
+        donor = GenosisChassis(designation="GEN-HEL")
+        donor.apply_preset("hela")
+        return base, donor
+
+    def test_deterministic_replay(self):
+        b1, d1 = self._parents()
+        b2, d2 = self._parents()
+        first = b1.helix_merge(d1, anchor="BASE", seed=2008)
+        second = b2.helix_merge(d2, anchor="BASE", seed=2008)
+        self.assertEqual(first, second)
+        self.assertEqual(b1.cranium, b2.cranium)
+
+    def test_seed_divergence(self):
+        b1, d1 = self._parents()
+        b2, d2 = self._parents()
+        a = b1.helix_merge(d1, seed=2008)
+        b = b2.helix_merge(d2, seed=1)
+        self.assertNotEqual(a.loci, b.loci)
+
+    def test_base_anchor_strand_map_seed_2008(self):
+        base, donor = self._parents()
+        result = base.helix_merge(donor, anchor="BASE", seed=2008)
+        self.assertEqual(result.loci, {
+            "reflex_enhancement": "BASE",
+            "motor_enhancement": "DONOR",
+            "cognitive_enhancement": "BASE",
+        })
+        self.assertEqual(base.cranium.reflex_enhancement, 3.0)
+        self.assertEqual(base.cranium.motor_enhancement, 4.0)
+        self.assertEqual(base.cranium.cognitive_enhancement, 4.5)
+        self.assertEqual(result.anchor, "BASE")
+        self.assertEqual(result.seed, 2008)
+
+    def test_donor_anchor_strand_map_seed_2008(self):
+        base, donor = self._parents()
+        result = base.helix_merge(donor, anchor="DONOR", seed=2008)
+        self.assertEqual(result.loci, {
+            "reflex_enhancement": "DONOR",
+            "motor_enhancement": "BASE",
+            "cognitive_enhancement": "DONOR",
+        })
+        self.assertEqual(base.cranium.reflex_enhancement, 4.0)
+        self.assertEqual(base.cranium.motor_enhancement, 2.5)
+        self.assertEqual(base.cranium.cognitive_enhancement, 2.0)
+
+    def test_loci_values_from_parents_and_invariants(self):
+        for seed in (1, 7, 2008):
+            with self.subTest(seed=seed):
+                base, donor = self._parents()
+                reference, _ = self._parents()
+                result = base.helix_merge(donor, seed=seed)
+                strands = {"BASE": reference.cranium, "DONOR": donor.cranium}
+                for locus, strand in result.loci.items():
+                    self.assertEqual(result.stats[locus], getattr(strands[strand], locus))
+                    self.assertEqual(getattr(base.cranium, locus), result.stats[locus])
+                self.assertTrue(all(base.verify_system_invariants().values()))
+
+    def test_eyes_require_both_parents_sealed(self):
+        base, donor = self._parents()
+        donor.cranium.eyes_vacuum_sealed = False
+        result = base.helix_merge(donor)
+        self.assertFalse(result.eyes_vacuum_sealed)
+        self.assertFalse(base.deploy("VACUUM")["eyes_vacuum_sealed"])
+
+    def test_loadout_and_governor_untouched(self):
+        base = GenosisChassis(designation="GEN-RF")
+        base.apply_preset("rainbow_factory")
+        donor = GenosisChassis(designation="GEN-HEL")
+        donor.apply_preset("hela")
+        base.helix_merge(donor)
+        self.assertTrue(base.arms.split_longitudinally)
+        self.assertEqual(
+            base.arms.equipped_weapons,
+            ["Spectra-I", "Spectra-II", "Spectra-III", "Spectra-IV"],
+        )
+        self.assertEqual(base.arms.max_rotation_strikes, MAX_ROTATION_STRIKES)
+        self.assertEqual(base.talon_crush(), 45.0)  # Hela's 90 kN does not transfer
+        self.assertEqual(donor.talon_crush(), 90.0)  # Donor stays untouched
+
+    def test_heir_designation_and_cosmetics(self):
+        base, donor = self._parents()
+        base.helix_merge(donor)
+        self.assertEqual(base.designation, "GEN-DOOM-HEIR")
+        self.assertEqual(base.cosmetics.preset, "SPIRAL HELIX — Pride Heir")
+        base.helix_merge(donor)  # Suffix must be idempotent
+        self.assertEqual(base.designation, "GEN-DOOM-HEIR")
+        self.assertTrue(any(e.startswith("helix:") for e in base.event_log))
+
+    def test_lineage_roundtrip(self):
+        base, donor = self._parents()
+        result = base.helix_merge(donor, anchor="BASE", seed=2008)
+        telemetry = base.get_telemetry()
+        self.assertEqual(telemetry["helix_lineage"]["base_parent"], "GEN-DOOM")
+        self.assertEqual(telemetry["helix_lineage"]["donor_parent"], "GEN-HEL")
+        self.assertEqual(telemetry["helix_lineage"]["loci"], result.loci)
+        fd, path = tempfile.mkstemp(suffix=".json")
+        os.close(fd)
+        try:
+            base.export_blueprint(path)
+            restored = import_blueprint(path)
+            self.assertEqual(restored.helix_lineage, base.helix_lineage)
+            self.assertEqual(restored.designation, "GEN-DOOM-HEIR")
+        finally:
+            os.remove(path)
+
+    def test_invalid_anchor_raises(self):
+        base, donor = self._parents()
+        with self.assertRaises(ValueError):
+            base.helix_merge(donor, anchor="CHIMERA")
+
+    def test_mustafar_forge_registered_and_heir_completes(self):
+        self.assertIn("mustafar_forge", MISSIONS)
+        base, donor = self._parents()
+        base.helix_merge(donor)  # Default seed 2008 hybrid
+        report = MissionSimulator(base, MISSIONS["mustafar_forge"]).run()
+        self.assertEqual(report.final_status, "COMPLETED")
+        self.assertEqual(report.waves_cleared, 4)
+        self.assertEqual(report.strikes_delivered, 88)
 
 
 if __name__ == "__main__":
