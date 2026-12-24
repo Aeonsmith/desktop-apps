@@ -165,7 +165,8 @@ class TestPresets(unittest.TestCase):
     def test_registry_contains_all_themes(self):
         self.assertEqual(
             set(PRESETS),
-            {"doom", "hela", "rainbow_factory", "bane", "void_stalker", "whale_corpse"},
+            {"doom", "hela", "rainbow_factory", "bane", "void_stalker", "whale_corpse",
+             "banana_royale", "matriarch"},
         )
 
     def test_all_presets_hold_invariants_and_governor_cap(self):
@@ -302,7 +303,7 @@ class TestFieldOperations(unittest.TestCase):
         self.chassis.acoustics.ultrasonic_band = False
         self.assertFalse(self.chassis.emit_utterance("ping", band="ULTRASONIC").delivered)
         with self.assertRaises(ValueError):
-            self.chassis.emit_utterance("ping", band="INFRASONIC")
+            self.chassis.emit_utterance("ping", band="TELEPATHIC")
         with self.assertRaises(ValueError):
             self.chassis.emit_utterance("")
 
@@ -366,7 +367,8 @@ class TestMissions(unittest.TestCase):
     def test_registry_contains_builtin_scenarios(self):
         self.assertEqual(
             set(MISSIONS),
-            {"foundry_sweep", "hull_breach", "drift_salvage", "mustafar_forge", "void_recon"},
+            {"foundry_sweep", "hull_breach", "drift_salvage", "mustafar_forge", "void_recon",
+             "forty_eight"},
         )
 
     def test_deterministic_replay(self):
@@ -738,14 +740,14 @@ class TestDoctrine(unittest.TestCase):
         a = first.run_autonomous_sortie(seed=2018)
         b = second.run_autonomous_sortie(seed=2018)
         self.assertEqual(a, b)
-        self.assertEqual(a.mission, "void_recon")
+        self.assertEqual(a.mission, "mustafar_forge")
         self.assertEqual(a.final_status, "COMPLETED")
 
     def test_autonomy_seed_divergence(self):
         a = GenosisChassis().run_autonomous_sortie(seed=2018)
         b = GenosisChassis().run_autonomous_sortie(seed=42)
         self.assertNotEqual(a.mission, b.mission)
-        self.assertEqual(b.mission, "drift_salvage")
+        self.assertEqual(b.mission, "void_recon")
 
     def test_autonomy_logs_selection(self):
         chassis = GenosisChassis()
@@ -921,6 +923,156 @@ class TestWhaleCorpse(unittest.TestCase):
         self.assertEqual(report.final_status, "COMPLETED")
         self.assertEqual(report.waves_cleared, 5)
         self.assertEqual(report.strikes_delivered, 116)
+
+
+class TestBananaRoyale(unittest.TestCase):
+    def _royale(self):
+        chassis = GenosisChassis(designation="GEN-BR")
+        chassis.apply_preset("banana_royale")
+        return chassis
+
+    def test_preset_stats_and_cosmetics(self):
+        c = self._royale()
+        self.assertEqual(c.arms.max_rotation_strikes, 16)
+        self.assertEqual(c.talon_crush(), 50.0)
+        self.assertEqual(c.cranium.cognitive_enhancement, 3.5)
+        self.assertEqual(c.arms.equipped_weapons, ["Split Crown-I", "Split Crown-II"])
+        self.assertTrue(c.arms.interlocked)
+        self.assertEqual(c.cosmetics.paint_scheme, "Royal violet plate with banana-gold trim")
+
+    def test_ceremonial_build_unrestricted_and_combat_ready(self):
+        c = self._royale()
+        self.assertEqual(c.repulsor.throttle_cap_pct, 100.0)
+        self.assertEqual(c.cycle_limit, 0)
+        self.assertTrue(c.emit_utterance("The court is seated.", band="CHOIR").delivered)
+        report = MissionSimulator(c, MISSIONS["foundry_sweep"]).run()
+        self.assertEqual(report.final_status, "COMPLETED")
+        self.assertEqual(report.waves_cleared, 3)
+
+
+class TestPenFlow(unittest.TestCase):
+    def test_dictation_records_and_logs(self):
+        c = GenosisChassis()
+        self.assertEqual(c.take_dictation("The ink runs true.", tag="verse"), 1)
+        entry = c.dictation_ledger[0]
+        self.assertEqual(entry["tag"], "VERSE")
+        self.assertEqual(entry["text"], "The ink runs true.")
+        self.assertEqual(entry["length"], 18)
+        self.assertIn("dictation:VERSE recorded (18 chars)", c.event_log)
+
+    def test_dictation_invalid_inputs_raise(self):
+        c = GenosisChassis()
+        for text, tag in (("", "VERSE"), ("   ", "VERSE"), ("line", " ")):
+            with self.assertRaises(ValueError):
+                c.take_dictation(text, tag=tag)
+
+    def test_dictation_roundtrip(self):
+        c = GenosisChassis(designation="PEN-01")
+        c.take_dictation("First line.")
+        c.take_dictation("Second line.", tag="HOOK")
+        fd, path = tempfile.mkstemp(suffix=".json")
+        os.close(fd)
+        try:
+            c.export_blueprint(path)
+            restored = import_blueprint(path)
+            self.assertEqual(restored.dictation_ledger, c.dictation_ledger)
+            self.assertIn("dictation", restored.get_telemetry())
+        finally:
+            os.remove(path)
+
+    def test_pre_penflow_import_defaults_empty(self):
+        data = GenosisChassis().get_telemetry()
+        data.pop("dictation")
+        fd, path = tempfile.mkstemp(suffix=".json")
+        os.close(fd)
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(data, fh)
+        try:
+            restored = import_blueprint(path)
+            self.assertEqual(restored.dictation_ledger, [])
+        finally:
+            os.remove(path)
+
+    def test_certificate_deterministic_and_complete(self):
+        c = GenosisChassis(designation="PEN-02")
+        c.apply_preset("banana_royale")
+        first = c.inscribe_certificate()
+        self.assertEqual(first, c.inscribe_certificate())
+        for marker in ("CERTIFICATE OF INSCRIPTION", "PEN-02",
+                       "BANANA ROYALE — Violet Crown",
+                       "Crossed-scepter banana crest", "pen flow steady"):
+            self.assertIn(marker, first)
+
+    def test_certificate_reflects_lineage_and_deeds(self):
+        base = GenosisChassis(designation="GEN-DOOM")
+        base.apply_preset("doom")
+        donor = GenosisChassis(designation="GEN-HEL")
+        donor.apply_preset("hela")
+        base.helix_merge(donor)
+        MissionSimulator(base, MISSIONS["foundry_sweep"]).run()
+        cert = base.inscribe_certificate()
+        self.assertIn("1 generation(s), Rule of Two", cert)
+        self.assertIn("GEN-DOOM × GEN-HEL", cert)
+        self.assertIn("foundry_sweep — COMPLETED", cert)
+
+    def test_certificate_carries_dictation(self):
+        c = GenosisChassis()
+        c.take_dictation("The court is seated.", tag="HOOK")
+        cert = c.inscribe_certificate()
+        self.assertIn("1 line(s) on ledger", cert)
+        self.assertIn('"The court is seated." [HOOK]', cert)
+
+    def test_certificate_field_posture_line(self):
+        c = GenosisChassis()
+        c.apply_preset("void_stalker")
+        self.assertIn("11-77 | cycle lock 64", c.inscribe_certificate())
+
+
+class TestMatriarch(unittest.TestCase):
+    def _matriarch(self):
+        chassis = GenosisChassis(designation="GEN-MAT")
+        chassis.apply_preset("matriarch")
+        return chassis
+
+    def test_preset_stats_and_cosmetics(self):
+        c = self._matriarch()
+        self.assertEqual(c.arms.max_rotation_strikes, 14)
+        self.assertEqual(c.talon_crush(), 110.0)
+        self.assertEqual(c.cranium.cognitive_enhancement, 4.0)
+        self.assertEqual(c.arms.equipped_weapons, ["Tusk-I", "Tusk-II"])
+        self.assertTrue(c.arms.interlocked)
+        self.assertEqual(c.cosmetics.insignia, "Matriarch sun-disc crest")
+
+    def test_infrasonic_band_gating(self):
+        c = self._matriarch()
+        rumble = c.emit_utterance("The herd remembers the way.", band="INFRASONIC")
+        self.assertTrue(rumble.delivered)
+        self.assertEqual(rumble.band, "INFRASONIC")
+        c.acoustics.infrasonic_band = False
+        self.assertFalse(c.emit_utterance("ping", band="INFRASONIC").delivered)
+        # The rumble is independent of the stacked-harmonics CHOIR gate.
+        self.assertTrue(c.emit_utterance("ping", band="CHOIR").delivered)
+
+    def test_matriarch_completes_mustafar_forge(self):
+        report = MissionSimulator(self._matriarch(), MISSIONS["mustafar_forge"]).run()
+        self.assertEqual(report.final_status, "COMPLETED")
+        self.assertEqual(report.waves_cleared, 4)
+        self.assertEqual(report.strikes_delivered, 88)
+
+
+class TestFortyEight(unittest.TestCase):
+    def test_registered_and_exactly_forty_eight(self):
+        self.assertIn("forty_eight", MISSIONS)
+        report = MissionSimulator(GenosisChassis(), MISSIONS["forty_eight"]).run()
+        self.assertEqual(report.final_status, "COMPLETED")
+        self.assertEqual(report.waves_cleared, 3)
+        self.assertEqual(report.strikes_delivered, 48)
+        self.assertEqual(report.seed, 48)
+
+    def test_deterministic_replay(self):
+        first = MissionSimulator(GenosisChassis(), MISSIONS["forty_eight"]).run()
+        second = MissionSimulator(GenosisChassis(), MISSIONS["forty_eight"]).run()
+        self.assertEqual(first, second)
 
 
 if __name__ == "__main__":

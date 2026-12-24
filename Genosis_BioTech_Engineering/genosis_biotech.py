@@ -16,6 +16,7 @@ Usage:
     python genosis_biotech.py --guidance      # Render the twin-pyramid guidance frame
     python genosis_biotech.py --preset void_stalker --mission void_recon  # Covert op
     python genosis_biotech.py --pipeline foundry_sweep,hull_breach  # Chain ops (Pipeline Jack)
+    python genosis_biotech.py --dictate "ink runs true" --inscribe cert.txt  # Pen Flow
 """
 
 import argparse
@@ -61,6 +62,7 @@ class AcousticSuite:
     designation: str = "Liltrasonic Vocablator"
     ultrasonic_band: bool = True
     intelligible_speech: bool = True
+    infrasonic_band: bool = True  # Herd-rumble channel below hearing
 
 
 @dataclass
@@ -315,6 +317,7 @@ class GenosisChassis:
         self.cycle_limit: int = 0
         self.strikes_since_coolant: int = 0
         self.coolant_cycles: int = 0
+        self.dictation_ledger: List[Dict] = []
 
     # ------------------------------------------------------------------
     # Arm mechanics
@@ -464,6 +467,9 @@ class GenosisChassis:
             capable = self.acoustics.intelligible_speech
         elif key == "ULTRASONIC":
             capable = self.acoustics.ultrasonic_band
+        elif key == "INFRASONIC":
+            # Herd-rumble: carried below the range of hearing.
+            capable = self.acoustics.infrasonic_band
         elif key == "CHOIR":
             # Stacked harmonics: both channels must be online.
             capable = self.acoustics.intelligible_speech and self.acoustics.ultrasonic_band
@@ -643,6 +649,73 @@ class GenosisChassis:
         )
 
     # ------------------------------------------------------------------
+    # Pen Flow — dictation & inscription
+    # ------------------------------------------------------------------
+    def take_dictation(self, text: str, tag: str = "VERSE") -> int:
+        """Record a spoken-word line onto the unit's dictation ledger."""
+        if not text.strip():
+            raise ValueError("Dictation must be non-empty.")
+        if not tag.strip():
+            raise ValueError("Dictation tag must be non-empty.")
+        entry = {"tag": tag.strip().upper(), "text": text, "length": len(text)}
+        self.dictation_ledger.append(entry)
+        self._log(f"dictation:{entry['tag']} recorded ({entry['length']} chars)")
+        return len(self.dictation_ledger)
+
+    def inscribe_certificate(self) -> str:
+        """Flowing-ink certificate of the unit's build, bloodline, and deeds.
+
+        Deterministic: no timestamps — same unit state, same certificate.
+        """
+        rule = "=" * 78
+        lines = [
+            rule,
+            f" {MANUFACTURER.upper()} — CERTIFICATE OF INSCRIPTION",
+            rule,
+            f" Unit          : {self.designation}",
+            f" Preset        : {self.cosmetics.preset}",
+            f" Paint scheme  : {self.cosmetics.paint_scheme}",
+            f" Mask motif    : {self.cosmetics.mask_motif}",
+            f" Insignia      : {self.cosmetics.insignia}",
+            f" Voice profile : {self.cosmetics.voice_profile}",
+            f" Brain mods    : reflex x{self.cranium.reflex_enhancement:.1f} | "
+            f"motor x{self.cranium.motor_enhancement:.1f} | "
+            f"cognitive x{self.cranium.cognitive_enhancement:.1f}",
+            f" Governor      : {self.arms.max_rotation_strikes} strikes | "
+            f"talon crush {self.legs.crush_force_kn:.1f} kN",
+        ]
+        if self.repulsor.throttle_cap_pct < 100.0 or self.cycle_limit > 0:
+            limit = self.cycle_limit or "OFF"
+            lines.append(
+                f" Field setting : {self.arms.max_rotation_strikes}-{self.repulsor.throttle_cap_pct:g}"
+                f" | cycle lock {limit} ({self.coolant_cycles} cooled)"
+            )
+        if self.helix_lineage:
+            chain = self.helix_lineage.get("succession", [])
+            lines.append(f" Bloodline     : {len(chain)} generation(s), Rule of Two")
+            for record in chain:
+                lines.append(
+                    f"   Gen {record['generation']}: {record['base_parent']} × {record['donor_parent']}"
+                    f" (anchor {record['anchor']}, seed {record['seed']})"
+                )
+        if self.last_mission:
+            m = self.last_mission
+            lines.append(
+                f" Last deed     : {m['mission']} — {m['final_status']}, "
+                f"{m['strikes_delivered']} strikes, {m['repairs_used']} repairs"
+            )
+        if self.dictation_ledger:
+            last = self.dictation_ledger[-1]
+            lines.append(f" Dictation     : {len(self.dictation_ledger)} line(s) on ledger")
+            lines.append(f'   Last line   : "{last["text"]}" [{last["tag"]}]')
+        lines += [
+            "-" * 78,
+            " Inscribed by the Design Bureau — pen flow steady, ink runs true.",
+            rule,
+        ]
+        return "\n".join(lines)
+
+    # ------------------------------------------------------------------
     # Deployment & verification
     # ------------------------------------------------------------------
     def deploy(self, environment: str) -> Dict[str, bool]:
@@ -728,6 +801,7 @@ class GenosisChassis:
                 "strikes_since_coolant": self.strikes_since_coolant,
                 "coolant_cycles": self.coolant_cycles,
             },
+            "dictation": self.dictation_ledger,
         }
 
     def export_blueprint(self, path: str):
@@ -757,6 +831,7 @@ def import_blueprint(path: str) -> GenosisChassis:
         chassis.cycle_limit = cycle.get("limit", 0)
         chassis.strikes_since_coolant = cycle.get("strikes_since_coolant", 0)
         chassis.coolant_cycles = cycle.get("coolant_cycles", 0)
+        chassis.dictation_ledger = data.get("dictation", [])
     except (KeyError, TypeError) as err:
         raise ValueError(f"Malformed blueprint: {err}") from err
     chassis.verify_system_invariants()
@@ -928,6 +1003,30 @@ PRESETS: Dict[str, ChassisPreset] = {
         throttle_cap_pct=55.0,  # The long descent — still above the mobility floor
         cycle_limit=96,  # 8x12 rotations; the fall feeds the deep for decades
     ),
+    # Court ceremonial build: violet plate, banana-gold trim, twin regalia.
+    "banana_royale": ChassisPreset(
+        display_name="BANANA ROYALE — Violet Crown",
+        paint_scheme="Royal violet plate with banana-gold trim",
+        mask_motif="Gold-filigreed sovereign death mask",
+        insignia="Crossed-scepter banana crest",
+        voice_profile="Velvet baritone over a golden horn section",
+        reflex=3.5, motor=3.0, cognitive=3.5,
+        crush_force_kn=50.0,
+        rotation_strikes=16,  # Court tempo: measured, unhurried
+        signature_weapons=["Split Crown-I", "Split Crown-II"],  # Twin regalia
+    ),
+    # Pachyderm siege build: the elder who remembers the way to water.
+    "matriarch": ChassisPreset(
+        display_name="MATRIARCH — Elder of the Herd",
+        paint_scheme="Savanna-dust gray over weathered plate",
+        mask_motif="Tusk-flanked elder death mask",
+        insignia="Matriarch sun-disc crest",
+        voice_profile="Infrasonic herd-rumble under a low contralto",
+        reflex=2.5, motor=3.5, cognitive=4.0,
+        crush_force_kn=110.0,  # Second heaviest; Bane keeps the crown
+        rotation_strikes=14,
+        signature_weapons=["Tusk-I", "Tusk-II"],  # Twin tusks
+    ),
 }
 
 
@@ -969,6 +1068,14 @@ MISSIONS: Dict[str, MissionSpec] = {
         waves=[EncounterWave(0.3, 12), EncounterWave(0.35, 16), EncounterWave(0.4, 20)],
         repair_charges=1,
         seed=1177,
+    ),
+    # Bureau calibration gauntlet: exactly forty-eight strikes, no more.
+    "forty_eight": MissionSpec(
+        name="forty_eight",
+        environment="ATMOSPHERIC",
+        waves=[EncounterWave(0.3, 12), EncounterWave(0.4, 16), EncounterWave(0.45, 20)],
+        repair_charges=1,
+        seed=48,
     ),
 }
 
@@ -1095,7 +1202,7 @@ def render_blueprint(chassis: GenosisChassis):
     print(f" • Mask motif     : {cos.mask_motif}")
     print(f" • Insignia       : {cos.insignia}")
     print(f" • Voice profile  : {cos.voice_profile}")
-    print(f" • Acoustics      : {chassis.acoustics.designation} (ultrasonic band)")
+    print(f" • Acoustics      : {chassis.acoustics.designation} (ultrasonic + infrasonic bands)")
     print(f" • Brain mods     : reflex x{chassis.cranium.reflex_enhancement:.1f} | "
           f"motor x{chassis.cranium.motor_enhancement:.1f} | "
           f"cognitive x{chassis.cranium.cognitive_enhancement:.1f}")
@@ -1103,6 +1210,8 @@ def render_blueprint(chassis: GenosisChassis):
     print(f" • Weapons held   : {', '.join(a.equipped_weapons) if a.equipped_weapons else '(none)'}")
     print(f" • Rotation limit : {a.max_rotation_strikes} strikes max per rotation")
     print(f" • Talon crush    : {chassis.legs.crush_force_kn:.1f} kN")
+    if chassis.dictation_ledger:
+        print(f" • Dictation      : {len(chassis.dictation_ledger)} line(s) on ledger")
     if chassis.repulsor.throttle_cap_pct < 100.0 or chassis.cycle_limit > 0:
         limit = chassis.cycle_limit or "OFF"
         print(f" • Field setting  : {chassis.arms.max_rotation_strikes}-{chassis.repulsor.throttle_cap_pct:g}"
@@ -1138,6 +1247,10 @@ def main(argv=None):
                         help="Let the unit choose and run its own mission (seed 2018)")
     parser.add_argument("--guidance", action="store_true",
                         help="Render the asserted twin-pyramid guidance frame")
+    parser.add_argument("--dictate", metavar="LINE", action="append",
+                        help="Pen Flow: record a dictation line onto the unit (repeatable)")
+    parser.add_argument("--inscribe", metavar="PATH",
+                        help="Pen Flow: write the unit's inscription certificate to PATH")
     args = parser.parse_args(argv)
 
     if args.pipeline and (args.mission or args.autonomous):
@@ -1153,6 +1266,10 @@ def main(argv=None):
     if args.preset:
         chassis.apply_preset(args.preset)
         print(f"[*] Preset applied: {chassis.cosmetics.preset}")
+    if args.dictate:
+        for line in args.dictate:
+            chassis.take_dictation(line)
+        print(f"[*] Dictation recorded: {len(args.dictate)} line(s)")
     if args.merge_brains:
         donor = import_blueprint(args.merge_brains)
         result = chassis.helix_merge(donor, anchor=args.anchor, seed=args.merge_seed)
@@ -1175,6 +1292,10 @@ def main(argv=None):
     if args.export:
         chassis.export_blueprint(args.export)
         print(f"[*] Blueprint exported: {args.export}")
+    if args.inscribe:
+        with open(args.inscribe, "w", encoding="utf-8") as fh:
+            fh.write(chassis.inscribe_certificate() + "\n")
+        print(f"[*] Certificate inscribed: {args.inscribe}")
     return 0
 
 
