@@ -1,0 +1,338 @@
+"""Genosis BioTech Engineering — Cybernetic Chassis Blueprint & Diagnostics Engine.
+
+Fictional design-bureau application for the GENOSIS-class combat cyborg:
+a Shecmatic-lattice duranium endoskeleton driven by internal repulsorlift
+propulsion, commanded by a modified organic brain, and armed with LX-44
+"Dustin" quad-split manipulator limbs.
+
+Usage:
+    python genosis_biotech.py                 # Render blueprint + diagnostics
+    python genosis_biotech.py --demo          # Run combat systems demonstration
+    python genosis_biotech.py --export bp.json
+"""
+
+import argparse
+import json
+import sys
+from dataclasses import asdict, dataclass, field
+from typing import Dict, List
+
+MANUFACTURER = "Genosis BioTech Engineering"
+CHASSIS_CLASS = "GENOSIS-CLASS COMBAT CYBORG"
+MAX_ROTATION_STRIKES = 20  # Hard governor limit: strikes per full arm rotation
+MIN_REPULSOR_OUTPUT_PCT = 40.0  # Below this, adhesion / zero-G ops are unsafe
+
+
+@dataclass
+class SkeletalFrame:
+    """Shecmatic alloy lattice endoskeleton cast in duranium."""
+    alloy: str = "Duranium"
+    lattice_type: str = "Shecmatic"
+    rib_encasement: bool = True  # Duranium ribs encase the pressurized synthskin
+    synthskin_pressurized: bool = True
+    internal_pressure_kpa: float = 101.3
+    integrity: float = 1.0
+
+
+@dataclass
+class RepulsorCore:
+    """Internal repulsorlift propulsion (torso-mounted, limbs slaved)."""
+    kind: str = "Internal repulsorlift"
+    output_pct: float = 100.0
+    hover_capable: bool = True
+    zero_g_capable: bool = True
+
+
+@dataclass
+class AcousticSuite:
+    """Liltrasonic Vocablator — vocal projection & ultrasonic band emission."""
+    designation: str = "Liltrasonic Vocablator"
+    ultrasonic_band: bool = True
+    intelligible_speech: bool = True
+
+
+@dataclass
+class CranialAssembly:
+    """Armorplast helmet/death mask over an enhanced organic brain."""
+    helmet_material: str = "Armorplast"
+    mask_pattern: str = "Death mask"
+    brain_type: str = "Organic (housed in cranium)"
+    reflex_enhancement: float = 3.0    # Multiplier vs baseline organic
+    motor_enhancement: float = 3.0
+    cognitive_enhancement: float = 2.0
+    eyes_vacuum_sealed: bool = True
+
+
+@dataclass
+class VisceraPack:
+    """Gutsack housing heart, lungs, and liver inside pressurized synthskin."""
+    housing: str = "Gutsack"
+    organs: List[str] = field(default_factory=lambda: ["heart", "lungs", "liver"])
+    viability: float = 1.0
+
+
+@dataclass
+class LegAssembly:
+    """Avian-style repulsor legs with adhesion and crushing talon claws."""
+    morphology: str = "Avian digitigrade"
+    repulsor_equipped: bool = True
+    surface_adhesion: bool = True
+    zero_g_capable: bool = True
+    talon_claws: bool = True  # Grasping claws rated for crush attacks
+    crush_force_kn: float = 45.0
+
+
+@dataclass
+class ArmAssembly:
+    """LX-44 'Dustin' limbs: interlock, split in two, or split longitudinally."""
+    model: str = "LX-44 Dustin"
+    interlocked: bool = True
+    split_longitudinally: bool = False
+    magnetic_grips: bool = True  # Lightsaber retention under rotation
+    equipped_weapons: List[str] = field(default_factory=list)
+    max_rotation_strikes: int = MAX_ROTATION_STRIKES
+
+    @property
+    def weapon_slots(self) -> int:
+        """2 wielded weapons standard; 4 when limbs split longitudinally."""
+        return 4 if self.split_longitudinally else 2
+
+
+@dataclass
+class RotationResult:
+    weapons_active: int
+    strikes_requested: int
+    strikes_delivered: int
+    governed: bool  # True if the 20-strike governor clamped the request
+    retention_held: bool
+
+
+class GenosisChassis:
+    """Assembly, combat mechanics, and diagnostics for one GENOSIS unit."""
+
+    def __init__(self, designation: str = "GEN-01"):
+        self.designation = designation
+        self.frame = SkeletalFrame()
+        self.repulsor = RepulsorCore()
+        self.acoustics = AcousticSuite()
+        self.cranium = CranialAssembly()
+        self.viscera = VisceraPack()
+        self.legs = LegAssembly()
+        self.arms = ArmAssembly()
+
+    # ------------------------------------------------------------------
+    # Arm mechanics
+    # ------------------------------------------------------------------
+    def split_arms(self) -> int:
+        """Split each LX-44 limb longitudinally: 2 arms become 4 weapon arms."""
+        self.arms.interlocked = False
+        self.arms.split_longitudinally = True
+        return self.arms.weapon_slots
+
+    def interlock_arms(self):
+        """Recombine limbs. Raises if more than 2 weapons are still gripped."""
+        if len(self.arms.equipped_weapons) > 2:
+            raise ValueError(
+                "Cannot interlock: shed down to 2 weapons before recombining limbs."
+            )
+        self.arms.split_longitudinally = False
+        self.arms.interlocked = True
+
+    def equip_weapon(self, name: str) -> int:
+        """Magnetically lock a weapon into the next free grip. Returns slot count."""
+        if not self.arms.magnetic_grips:
+            raise ValueError("Magnetic grips offline: weapon retention impossible.")
+        if len(self.arms.equipped_weapons) >= self.arms.weapon_slots:
+            raise ValueError(
+                f"All {self.arms.weapon_slots} grips occupied. "
+                "Split limbs longitudinally to wield 4 weapons."
+            )
+        self.arms.equipped_weapons.append(name)
+        return len(self.arms.equipped_weapons)
+
+    def execute_saber_rotation(self, strikes_requested: int) -> RotationResult:
+        """Spin all gripped weapons; the governor clamps output at 20 strikes."""
+        if not self.arms.equipped_weapons:
+            raise ValueError("No weapons equipped for rotation.")
+        if strikes_requested < 0:
+            raise ValueError("Strike count must be non-negative.")
+        delivered = min(strikes_requested, self.arms.max_rotation_strikes)
+        return RotationResult(
+            weapons_active=len(self.arms.equipped_weapons),
+            strikes_requested=strikes_requested,
+            strikes_delivered=delivered,
+            governed=delivered < strikes_requested,
+            retention_held=self.arms.magnetic_grips,
+        )
+
+    def talon_crush(self) -> float:
+        """Grasping-claw crush rating in kN (requires adhesion-capable legs)."""
+        if not (self.legs.talon_claws and self.legs.surface_adhesion):
+            raise ValueError("Talon crush unavailable: claws or adhesion offline.")
+        return self.legs.crush_force_kn
+
+    # ------------------------------------------------------------------
+    # Deployment & verification
+    # ------------------------------------------------------------------
+    def deploy(self, environment: str) -> Dict[str, bool]:
+        """Certify the chassis for ATMOSPHERIC, VACUUM, or ZERO_G operation."""
+        env = environment.upper()
+        checks = {
+            "ATMOSPHERIC": {
+                "ribs_pressurized": self.frame.synthskin_pressurized,
+                "organs_viable": self.viscera.viability > 0.5,
+            },
+            "VACUUM": {
+                "eyes_vacuum_sealed": self.cranium.eyes_vacuum_sealed,
+                "synthskin_pressurized": self.frame.synthskin_pressurized,
+                "gutsack_sealed": self.frame.rib_encasement,
+                "organs_viable": self.viscera.viability > 0.5,
+            },
+            "ZERO_G": {
+                "repulsor_online": self.repulsor.output_pct >= MIN_REPULSOR_OUTPUT_PCT,
+                "legs_zero_g": self.legs.zero_g_capable and self.legs.repulsor_equipped,
+                "adhesion_grasp": self.legs.surface_adhesion,
+            },
+        }
+        if env not in checks:
+            raise ValueError(f"Unknown environment '{environment}'.")
+        return checks[env]
+
+    def verify_system_invariants(self) -> Dict[str, bool]:
+        """Runtime invariant assertions (mirrors BarbellEngine idiom)."""
+        invariants = {
+            "frame_integrity_valid": 0.0 < self.frame.integrity <= 1.0,
+            "pressure_in_band": 90.0 <= self.frame.internal_pressure_kpa <= 120.0,
+            "rotation_governor_bounded": 0 < self.arms.max_rotation_strikes <= MAX_ROTATION_STRIKES,
+            "weapon_slots_respected": len(self.arms.equipped_weapons) <= self.arms.weapon_slots,
+            "enhancements_positive": (
+                self.cranium.reflex_enhancement >= 1.0
+                and self.cranium.motor_enhancement >= 1.0
+                and self.cranium.cognitive_enhancement >= 1.0
+            ),
+            "organs_viable": self.viscera.viability > 0.0,
+        }
+        if not all(invariants.values()):
+            raise AssertionError(f"Chassis invariant violation detected: {invariants}")
+        return invariants
+
+    def run_diagnostics(self) -> List[Dict[str, str]]:
+        """Per-subsystem PASS/FAIL sweep across all deployment envelopes."""
+        rows: List[Dict[str, str]] = []
+        for env in ("ATMOSPHERIC", "VACUUM", "ZERO_G"):
+            for check, ok in self.deploy(env).items():
+                rows.append({
+                    "subsystem": env,
+                    "check": check,
+                    "status": "PASS" if ok else "FAIL",
+                })
+        try:
+            self.verify_system_invariants()
+            rows.append({"subsystem": "INVARIANTS", "check": "all", "status": "PASS"})
+        except AssertionError:
+            rows.append({"subsystem": "INVARIANTS", "check": "all", "status": "FAIL"})
+        return rows
+
+    def get_telemetry(self) -> Dict:
+        """Full chassis state snapshot."""
+        return {
+            "manufacturer": MANUFACTURER,
+            "chassis_class": CHASSIS_CLASS,
+            "designation": self.designation,
+            "frame": asdict(self.frame),
+            "repulsor": asdict(self.repulsor),
+            "acoustics": asdict(self.acoustics),
+            "cranium": asdict(self.cranium),
+            "viscera": asdict(self.viscera),
+            "legs": asdict(self.legs),
+            "arms": {**asdict(self.arms), "weapon_slots": self.arms.weapon_slots},
+        }
+
+    def export_blueprint(self, path: str):
+        """Serialize the complete engineering blueprint to JSON."""
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(self.get_telemetry(), fh, indent=2)
+
+
+def render_blueprint(chassis: GenosisChassis):
+    """ASCII engineering schematic + telemetry, house dashboard style."""
+    a = chassis.arms
+    mode = "QUAD-SPLIT (4 grips)" if a.split_longitudinally else "INTERLOCKED (2 grips)"
+    print("=" * 78)
+    print(f" {MANUFACTURER.upper()}")
+    print(f" {CHASSIS_CLASS}  |  Unit: {chassis.designation}")
+    print("=" * 78)
+    print("                 ___________________")
+    print("                /  ARMORPLAST DEATH \\      <- Helmet / death mask")
+    print("               |   MASK  [O]   [O]   |     <- Vacuum-sealed eyes")
+    print("                \\___________________/      <- Organic brain, enhanced")
+    print("          _____________|   |_____________")
+    print("         /  LX-44      |   |      LX-44  \\ <- Dustin limbs, mag grips")
+    print("        |  [grip]  ====|###|====  [grip]  |")
+    print("        |          | DURANIUM RIBS |      | <- Shecmatic lattice")
+    print("        |          | (synthskin,   |      |")
+    print("         \\         |  gutsack:     |     /")
+    print("                   |  heart/lungs/ |")
+    print("                   |  liver)       |")
+    print("                   | [REPULSOR]    |       <- Internal propulsion")
+    print("                    \\_____________/")
+    print("                     //         \\\\")
+    print("                    // AVIAN     \\\\        <- Repulsor legs,")
+    print("                   //_REPULSOR____\\\\          adhesion + zero-G")
+    print("                  {talon}      {talon}     <- Crushing grasp claws")
+    print("-" * 78)
+    print(f" • Acoustics      : {chassis.acoustics.designation} (ultrasonic band)")
+    print(f" • Brain mods     : reflex x{chassis.cranium.reflex_enhancement:.1f} | "
+          f"motor x{chassis.cranium.motor_enhancement:.1f} | "
+          f"cognitive x{chassis.cranium.cognitive_enhancement:.1f}")
+    print(f" • Arm mode       : {mode}")
+    print(f" • Weapons held   : {', '.join(a.equipped_weapons) if a.equipped_weapons else '(none)'}")
+    print(f" • Rotation limit : {a.max_rotation_strikes} strikes max per rotation")
+    print(f" • Talon crush    : {chassis.legs.crush_force_kn:.1f} kN")
+    print("-" * 78)
+    print(" [Diagnostic Sweep]")
+    for row in chassis.run_diagnostics():
+        print(f"   - {row['subsystem']:<12} | {row['check']:<24} | {row['status']}")
+    print("=" * 78)
+
+
+def run_demo(chassis: GenosisChassis):
+    """Combat systems demonstration: split, quad-wield, governed rotation."""
+    print("\n[*] COMBAT SYSTEMS DEMONSTRATION")
+    slots = chassis.split_arms()
+    print(f"    LX-44 limbs split longitudinally -> {slots} weapon grips online")
+    for saber in ("Saber-I", "Saber-II", "Saber-III", "Saber-IV"):
+        chassis.equip_weapon(saber)
+    print(f"    Magnetic retention locked: {', '.join(chassis.arms.equipped_weapons)}")
+    result = chassis.execute_saber_rotation(strikes_requested=32)
+    print(f"    Rotation: requested {result.strikes_requested} strikes -> "
+          f"delivered {result.strikes_delivered} "
+          f"(governor {'ENGAGED' if result.governed else 'idle'}, "
+          f"retention {'HELD' if result.retention_held else 'LOST'})")
+    print(f"    Talon crush rating: {chassis.talon_crush():.1f} kN")
+    render_blueprint(chassis)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        prog="genosis_biotech",
+        description=f"{MANUFACTURER} — combat cyborg blueprint & diagnostics",
+    )
+    parser.add_argument("--designation", default="GEN-01", help="Unit designation")
+    parser.add_argument("--demo", action="store_true", help="Run combat systems demo")
+    parser.add_argument("--export", metavar="PATH", help="Export blueprint JSON to PATH")
+    args = parser.parse_args(argv)
+
+    chassis = GenosisChassis(designation=args.designation)
+    if args.demo:
+        run_demo(chassis)
+    else:
+        render_blueprint(chassis)
+    if args.export:
+        chassis.export_blueprint(args.export)
+        print(f"[*] Blueprint exported: {args.export}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
