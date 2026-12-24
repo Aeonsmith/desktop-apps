@@ -4,7 +4,8 @@
 
 A fictional design-bureau application that models a combat cyborg chassis as an
 interactive engineering blueprint: subsystem dataclasses, combat mechanics,
-deployment certification, invariant verification, and a themed preset system.
+deployment certification, invariant verification, a themed preset system, and
+deterministic mission simulation.
 
 ---
 
@@ -125,11 +126,11 @@ Malformed blueprints raise `ValueError`; pre-cosmetic exports fall back to
 engagement and produces a deterministic `MissionReport`.
 
 ### Built-in scenarios (`MISSIONS` registry)
-| Key | Environment | Waves | Repair charges |
-| :--- | :--- | :--- | :--- |
-| `foundry_sweep` | ATMOSPHERIC | 3 | 2 |
-| `hull_breach` | VACUUM | 4 | 2 |
-| `drift_salvage` | ZERO_G | 5 (high threat) | 1 |
+| Key | Environment | Waves | Repair charges | Default seed |
+| :--- | :--- | :--- | :--- | :--- |
+| `foundry_sweep` | ATMOSPHERIC | 3 | 2 | 42 |
+| `hull_breach` | VACUUM | 4 | 2 | 7 |
+| `drift_salvage` | ZERO_G | 5 (high threat) | 1 | 13 |
 
 ### Engagement rules
 - **Preflight** — the mission environment must pass full `deploy()`
@@ -139,15 +140,42 @@ engagement and produces a deterministic `MissionReport`.
   `execute_saber_rotation` (the unit's governor still caps every rotation).
   Each exchange inflicts seeded-random damage scaled by `threat_rating`;
   engaged non-WALK mobility halves incoming severity.
+- **Mobility doctrine** — the unit automatically attempts the best available
+  mode per environment: `HOVER → WALK` (ATMOSPHERIC), `ADHESION → HOVER → WALK`
+  (VACUUM), `ZERO_G → ADHESION` (ZERO_G).
 - **Repairs** — between waves, a finite repair charge is auto-spent when any
-  subsystem drops below half certification.
-- **Disabled** — if frame integrity and repulsor output both fall below
-  operational thresholds, the mission ends as `UNIT_DISABLED`.
+  subsystem drops below half certification (frame/viscera < 0.5, repulsor < 50%).
+- **Disabled** — if frame integrity ≤ 0.2 **and** repulsor output < 40% at the
+  same time, the mission ends as `UNIT_DISABLED`.
 - **Determinism** — one `random.Random(seed)` drives all rolls: identical
   unit + mission + seed reproduces an identical report. `--seed` overrides.
 
-Reports appear in the house-style debrief dashboard and in telemetry/exports
-as `last_mission`. Custom missions register like presets:
+### Debrief report
+`MissionReport` records `final_status`, `waves_cleared`/`waves_total`,
+`strikes_delivered`, `damage_events`, `repairs_used`, the mission environment
+and seed, and the last 15 event-log entries. Final status is one of:
+- `COMPLETED` — every wave cleared.
+- `ABORTED_PREFLIGHT` — environment certification failed before wave 1.
+- `UNIT_DISABLED` — frame and repulsor fell below operational thresholds mid-wave.
+
+The report is stored on the chassis as `last_mission` and surfaces in telemetry
+and blueprint exports. The packaged desktop executable produces byte-identical
+reports to source runs for the same unit + seed.
+
+Example debrief (stock frame, `--mission foundry_sweep --seed 42`):
+
+```text
+==============================================================================
+ MISSION REPORT — FOUNDRY_SWEEP  |  ATMOSPHERIC  |  seed 42
+==============================================================================
+ • Final status      : COMPLETED
+ • Waves cleared     : 3/3
+ • Strikes delivered : 48
+ • Damage events     : 3
+ • Repairs used      : 0
+```
+
+Custom missions register like presets:
 
 ```python
 from genosis_biotech import MISSIONS, EncounterWave, MissionSpec
@@ -184,6 +212,9 @@ python genosis_biotech.py --import-blueprint blueprint.json
 # Run a mission (composes with --preset / --import-blueprint)
 python genosis_biotech.py --mission foundry_sweep --seed 42
 python genosis_biotech.py --preset hela --mission drift_salvage
+
+# Same missions from the packaged desktop build
+.\dist\Genosis_BioTech_Engineering\Genosis_BioTech_Engineering.exe --mission hull_breach --seed 7
 ```
 
 Deployment certification covers `ATMOSPHERIC`, `VACUUM`, and `ZERO_G`
