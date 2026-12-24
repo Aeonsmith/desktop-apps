@@ -572,4 +572,8 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    exit_code = main()
+    if getattr(sys, "frozen", False) and len(sys.argv) == 1:
+        # Double-clicked from the desktop: keep the blueprint on screen.
+        input("\nPress Enter to close the design bureau...")
+    sys.exit(exit_code)
