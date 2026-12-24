@@ -29,7 +29,7 @@ deterministic mission simulation, and Spiral Helix brain merging.
 ## 2. Preset System
 
 Presets are themed cosmetic + functional packages applied over the stock frame.
-Six presets ship in the `PRESETS` registry (original homage configurations):
+Eight presets ship in the `PRESETS` registry (original homage configurations):
 
 | Key | Theme | Brain mods (reflex/motor/cognitive) | Talon crush | Governor | Signature loadout | Auto-split |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -39,6 +39,8 @@ Six presets ship in the `PRESETS` registry (original homage configurations):
 | `bane` | BANE — Carapace Warlord | 3.5 / **4.5** / 3.0 | **120 kN** | 18 strikes | Orbalisk Maul | No |
 | `void_stalker` | VOID STALKER — Override 1177 | 3.0 / 3.0 / 2.0 | 47.7 kN | **11** strikes | Whisper Edge | No |
 | `whale_corpse` | WHALE CORPSE — Abyssal Sovereign | 2.0 / 2.5 / **4.0** | 60 kN | **8** strikes | Marrow Requiem | No |
+| `banana_royale` | BANANA ROYALE — Violet Crown | 3.5 / 3.0 / 3.5 | 50 kN | 16 strikes | Split Crown-I, Split Crown-II | No |
+| `matriarch` | MATRIARCH — Elder of the Herd | 2.5 / 3.5 / **4.0** | **110 kN** | 14 strikes | Tusk-I, Tusk-II | No |
 
 Design intent:
 - **`doom`** — a precision duelist: maximum cognitive enhancement, a single
@@ -54,9 +56,17 @@ Design intent:
   **64-strike Cycle Lock** (11×4 rotations + 20 reserve, then coolant).
 - **`whale_corpse`** — a whale-fall homage: the body that sinks and becomes
   a kingdom (beggar consciousness to royal consciousness). The deliberate
-  leviathan: lowest governor in the registry (8), highest mind among the
-  field builds (×4.0), 55% long-descent throttle (still above the mobility
-  floor), whale-song CHOIR voice, and a **96-strike Cycle Lock** (8×12).
+  leviathan: lowest governor in the registry (8), an elder mind (×4.0),
+  55% long-descent throttle (still above the mobility floor), whale-song
+  CHOIR voice, and a **96-strike Cycle Lock** (8×12).
+- **`banana_royale`** — court ceremonial build in royal violet with
+  banana-gold trim: balanced stats all round, twin Split Crown regalia,
+  a velvet-and-horns CHOIR voice, and **no field restrictions** — full
+  throttle, no cycle lock. Ceremony, not siegecraft.
+- **`matriarch`** — pachyderm siege build, the elder who remembers the way
+  to water: twin tusks, 110 kN grasp (second heaviest — Bane keeps the
+  crown), an elder mind (×4.0), and an infrasonic herd-rumble voice on the
+  `INFRASONIC` band.
 
 ### Cosmetic fields
 
@@ -120,9 +130,20 @@ logged, never silently ignored.
 
 ### Vocablator emissions (`emit_utterance`)
 Projects text on the `AUDIBLE` (intelligible speech), `ULTRASONIC`
-(Liltrasonic band), or `CHOIR` (stacked harmonics — requires **both** channels
-online) channel, returning an `EmissionResult`. Offline channels report
+(Liltrasonic band), `INFRASONIC` (herd-rumble, below hearing), or `CHOIR`
+(stacked harmonics — requires **both** speech and ultrasonic channels online)
+channel, returning an `EmissionResult`. Offline channels report
 `delivered=False`.
+
+### Pen Flow — dictation & inscription
+`take_dictation(text, tag="VERSE")` records spoken-word lines onto the unit's
+dictation ledger (repeatable `--dictate`); entries round-trip through
+telemetry and blueprints, and the dashboard shows the line count.
+
+`inscribe_certificate()` renders the bureau's flowing-ink certificate —
+designation, regalia, brain mods, field posture, Rule-of-Two bloodline, last
+deed, and dictation — fully deterministic (no timestamps: same state, same
+certificate). `--inscribe PATH` writes it beside the blueprint export.
 
 ### Field settings & Cycle Lock
 `apply_field_setting(strikes, throttle_pct)` tunes the `NN-PP` field code:
@@ -159,6 +180,7 @@ engagement and produces a deterministic `MissionReport`.
 | `drift_salvage` | ZERO_G | 5 (high threat) | 1 | 13 |
 | `mustafar_forge` | ATMOSPHERIC (volcanic forge) | 4 (escalating) | 2 | 2006 |
 | `void_recon` | VACUUM (covert insertion) | 3 | 1 | 1177 |
+| `forty_eight` | ATMOSPHERIC (calibration gauntlet) | 3 | 1 | 48 |
 
 ### Engagement rules
 - **Preflight** — the mission environment must pass full `deploy()`
@@ -208,7 +230,7 @@ Example debrief (stock frame, `--mission foundry_sweep --seed 42`):
 own mission: a seeded `random.Random` picks from the registry, logs
 `autonomy: unit selected <key>`, and runs it through the normal simulator.
 Free will inside the invariants — same seed, same choice. The default seed
-(2018) selects `void_recon`; `--seed` overrides the choice, and combat then
+(2018) selects `mustafar_forge`; `--seed` overrides the choice, and combat then
 uses the chosen mission's own seed.
 
 ### Campaign pipelines (Pipeline Jack)
@@ -330,6 +352,18 @@ python genosis_biotech.py --preset void_stalker --pipeline void_recon,foundry_sw
 # Abyssal Sovereign: whale-song CHOIR, slow descent through zero-G salvage
 python genosis_biotech.py --preset whale_corpse --mission drift_salvage
 
+# Violet Crown: ceremonial violet-and-gold court build, twin regalia
+python genosis_biotech.py --preset banana_royale
+
+# Pen Flow: record dictation lines, then inscribe the unit's certificate
+python genosis_biotech.py --preset banana_royale --dictate "The ink runs true." --inscribe certificate.txt
+
+# Elder of the Herd: twin tusks and the infrasonic rumble through the forge
+python genosis_biotech.py --preset matriarch --mission mustafar_forge
+
+# The 48 trial: bureau calibration gauntlet, exactly forty-eight strikes
+python genosis_biotech.py --mission forty_eight
+
 # Same missions from the packaged desktop build
 .\dist\Genosis_BioTech_Engineering\Genosis_BioTech_Engineering.exe --mission hull_breach --seed 7
 ```
@@ -346,7 +380,7 @@ invariant verdict.
 python test_genosis_biotech.py -v
 ```
 
-101 unit tests across thirteen suites: arm mechanics, rotation governor,
+116 unit tests across seventeen suites: arm mechanics, rotation governor,
 deployment & invariants, diagnostics & export, presets (registry contents,
 per-preset invariants, loadout resets on swap, case-insensitive lookup,
 telemetry cosmetics), field operations (damage floors, repair, mobility,
@@ -359,5 +393,10 @@ guidance geometry asserts), void stalker (11-77 field setting, exact
 64-strike cycle math, missions under lock, CHOIR band, coherence gates,
 cycle telemetry round-trips), pipeline jack (campaign totals, damage and
 coolant carryover, halt-and-skip ledger, deterministic replay, validation),
-and whale corpse (8-55 field posture, exact 96-strike cycle, CHOIR delivery,
-zero-G mobility under the reduced throttle, drift-salvage completion).
+whale corpse (8-55 field posture, exact 96-strike cycle, CHOIR delivery,
+zero-G mobility under the reduced throttle, drift-salvage completion),
+banana royale (twin regalia, unrestricted field posture, CHOIR delivery,
+foundry-sweep completion), pen flow (dictation validation and round-trips,
+deterministic certificates, bloodline/deed/verse inscription, legacy-import
+defaults), matriarch (twin tusks, infrasonic band gating, forge completion),
+and forty eight (exact 48-strike calibration gauntlet, deterministic replay).
