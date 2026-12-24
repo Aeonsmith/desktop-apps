@@ -8,6 +8,7 @@ propulsion, commanded by a modified organic brain, and armed with LX-44
 Usage:
     python genosis_biotech.py                 # Render blueprint + diagnostics
     python genosis_biotech.py --demo          # Run combat systems demonstration
+    python genosis_biotech.py --preset hela   # Apply themed preset (doom / hela / rainbow_factory)
     python genosis_biotech.py --export bp.json
 """
 
@@ -107,6 +108,33 @@ class RotationResult:
     retention_held: bool
 
 
+@dataclass
+class CosmeticSuite:
+    """Preset-driven finish, heraldry, and voice profile."""
+    preset: str = "FACTORY STANDARD"
+    paint_scheme: str = "Bare duranium"
+    mask_motif: str = "Death mask"
+    insignia: str = "Genosis sigil"
+    voice_profile: str = "Liltrasonic neutral"
+
+
+@dataclass
+class ChassisPreset:
+    """Cosmetic + functional package applied over the stock GENOSIS frame."""
+    display_name: str
+    paint_scheme: str
+    mask_motif: str
+    insignia: str
+    voice_profile: str
+    reflex: float
+    motor: float
+    cognitive: float
+    crush_force_kn: float
+    rotation_strikes: int
+    signature_weapons: List[str] = field(default_factory=list)
+    auto_split: bool = False
+
+
 class GenosisChassis:
     """Assembly, combat mechanics, and diagnostics for one GENOSIS unit."""
 
@@ -119,6 +147,7 @@ class GenosisChassis:
         self.viscera = VisceraPack()
         self.legs = LegAssembly()
         self.arms = ArmAssembly()
+        self.cosmetics = CosmeticSuite()
 
     # ------------------------------------------------------------------
     # Arm mechanics
@@ -170,6 +199,39 @@ class GenosisChassis:
         if not (self.legs.talon_claws and self.legs.surface_adhesion):
             raise ValueError("Talon crush unavailable: claws or adhesion offline.")
         return self.legs.crush_force_kn
+
+    # ------------------------------------------------------------------
+    # Themed presets
+    # ------------------------------------------------------------------
+    def apply_preset(self, preset_name: str) -> ChassisPreset:
+        """Apply a cosmetic + functional preset. Resets the weapon loadout."""
+        key = preset_name.lower()
+        if key not in PRESETS:
+            raise ValueError(
+                f"Unknown preset '{preset_name}'. Available: {', '.join(sorted(PRESETS))}"
+            )
+        preset = PRESETS[key]
+        self.cosmetics = CosmeticSuite(
+            preset=preset.display_name,
+            paint_scheme=preset.paint_scheme,
+            mask_motif=preset.mask_motif,
+            insignia=preset.insignia,
+            voice_profile=preset.voice_profile,
+        )
+        self.cranium.reflex_enhancement = preset.reflex
+        self.cranium.motor_enhancement = preset.motor
+        self.cranium.cognitive_enhancement = preset.cognitive
+        self.legs.crush_force_kn = preset.crush_force_kn
+        self.arms.max_rotation_strikes = preset.rotation_strikes
+        # Loadout reset: shed all weapons before recombining limbs.
+        self.arms.equipped_weapons.clear()
+        self.interlock_arms()
+        if preset.auto_split:
+            self.split_arms()
+        for weapon in preset.signature_weapons:
+            self.equip_weapon(weapon)
+        self.verify_system_invariants()
+        return preset
 
     # ------------------------------------------------------------------
     # Deployment & verification
@@ -239,6 +301,7 @@ class GenosisChassis:
             "manufacturer": MANUFACTURER,
             "chassis_class": CHASSIS_CLASS,
             "designation": self.designation,
+            "cosmetics": asdict(self.cosmetics),
             "frame": asdict(self.frame),
             "repulsor": asdict(self.repulsor),
             "acoustics": asdict(self.acoustics),
@@ -252,6 +315,45 @@ class GenosisChassis:
         """Serialize the complete engineering blueprint to JSON."""
         with open(path, "w", encoding="utf-8") as fh:
             json.dump(self.get_telemetry(), fh, indent=2)
+
+
+# Themed presets: original homages to Doctor Doom, Hela, and the Rainbow Factory mythos.
+PRESETS: Dict[str, ChassisPreset] = {
+    "doom": ChassisPreset(
+        display_name="DOOM — Latverian Sovereign",
+        paint_scheme="Latverian emerald cloak over gunmetal duranium",
+        mask_motif="Riveted sovereign death mask",
+        insignia="Castle-and-crown sigil",
+        voice_profile="Commanding baritone, zero warmth",
+        reflex=3.0, motor=2.5, cognitive=4.5,
+        crush_force_kn=45.0,
+        rotation_strikes=12,  # Precision duelist; disdains wild rotation
+        signature_weapons=["Regent Saber"],
+    ),
+    "hela": ChassisPreset(
+        display_name="HELA — Goddess of the Fallen",
+        paint_scheme="Obsidian plate with emerald edge-glow",
+        mask_motif="Antlered death mask",
+        insignia="Broken-helm sigil",
+        voice_profile="Cold contralto, blade-edge calm",
+        reflex=4.0, motor=4.0, cognitive=2.0,
+        crush_force_kn=90.0,
+        rotation_strikes=MAX_ROTATION_STRIKES,
+        signature_weapons=["Necroblade-I", "Necroblade-II"],
+    ),
+    "rainbow_factory": ChassisPreset(
+        display_name="RAINBOW FACTORY — Spectra Line",
+        paint_scheme="Cheerful Spectra bands over industrial gray",
+        mask_motif="Smiling foreman visor over death mask",
+        insignia="Weather-corp roundel",
+        voice_profile="Bright chorus over an industrial hum",
+        reflex=3.0, motor=3.5, cognitive=2.0,
+        crush_force_kn=45.0,
+        rotation_strikes=MAX_ROTATION_STRIKES,
+        signature_weapons=["Spectra-I", "Spectra-II", "Spectra-III", "Spectra-IV"],
+        auto_split=True,  # Factory throughput: all four grips online
+    ),
+}
 
 
 def render_blueprint(chassis: GenosisChassis):
@@ -281,6 +383,12 @@ def render_blueprint(chassis: GenosisChassis):
     print("                   //_REPULSOR____\\\\          adhesion + zero-G")
     print("                  {talon}      {talon}     <- Crushing grasp claws")
     print("-" * 78)
+    cos = chassis.cosmetics
+    print(f" • Preset         : {cos.preset}")
+    print(f" • Paint scheme   : {cos.paint_scheme}")
+    print(f" • Mask motif     : {cos.mask_motif}")
+    print(f" • Insignia       : {cos.insignia}")
+    print(f" • Voice profile  : {cos.voice_profile}")
     print(f" • Acoustics      : {chassis.acoustics.designation} (ultrasonic band)")
     print(f" • Brain mods     : reflex x{chassis.cranium.reflex_enhancement:.1f} | "
           f"motor x{chassis.cranium.motor_enhancement:.1f} | "
@@ -299,6 +407,7 @@ def render_blueprint(chassis: GenosisChassis):
 def run_demo(chassis: GenosisChassis):
     """Combat systems demonstration: split, quad-wield, governed rotation."""
     print("\n[*] COMBAT SYSTEMS DEMONSTRATION")
+    chassis.arms.equipped_weapons.clear()  # Demo always uses the standard saber rack
     slots = chassis.split_arms()
     print(f"    LX-44 limbs split longitudinally -> {slots} weapon grips online")
     for saber in ("Saber-I", "Saber-II", "Saber-III", "Saber-IV"):
@@ -319,11 +428,15 @@ def main(argv=None):
         description=f"{MANUFACTURER} — combat cyborg blueprint & diagnostics",
     )
     parser.add_argument("--designation", default="GEN-01", help="Unit designation")
+    parser.add_argument("--preset", choices=sorted(PRESETS), help="Themed cosmetic/functional preset")
     parser.add_argument("--demo", action="store_true", help="Run combat systems demo")
     parser.add_argument("--export", metavar="PATH", help="Export blueprint JSON to PATH")
     args = parser.parse_args(argv)
 
     chassis = GenosisChassis(designation=args.designation)
+    if args.preset:
+        chassis.apply_preset(args.preset)
+        print(f"[*] Preset applied: {chassis.cosmetics.preset}")
     if args.demo:
         run_demo(chassis)
     else:

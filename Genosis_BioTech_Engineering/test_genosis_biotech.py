@@ -7,6 +7,7 @@ import unittest
 
 from genosis_biotech import (
     MAX_ROTATION_STRIKES,
+    PRESETS,
     GenosisChassis,
 )
 
@@ -147,6 +148,77 @@ class TestDiagnosticsAndExport(unittest.TestCase):
             self.assertEqual(data["arms"]["equipped_weapons"], ["Saber-I"])
         finally:
             os.remove(path)
+
+
+class TestPresets(unittest.TestCase):
+    def test_registry_contains_all_themes(self):
+        self.assertEqual(set(PRESETS), {"doom", "hela", "rainbow_factory"})
+
+    def test_all_presets_hold_invariants_and_governor_cap(self):
+        for key in PRESETS:
+            with self.subTest(preset=key):
+                chassis = GenosisChassis()
+                chassis.apply_preset(key)
+                self.assertTrue(all(chassis.verify_system_invariants().values()))
+                self.assertLessEqual(chassis.arms.max_rotation_strikes, MAX_ROTATION_STRIKES)
+                self.assertEqual(chassis.cosmetics.preset, PRESETS[key].display_name)
+
+    def test_doom_cognitive_focus_and_precision_governor(self):
+        chassis = GenosisChassis()
+        chassis.apply_preset("doom")
+        self.assertEqual(chassis.cranium.cognitive_enhancement, 4.5)
+        self.assertEqual(chassis.arms.equipped_weapons, ["Regent Saber"])
+        self.assertFalse(chassis.arms.split_longitudinally)
+        result = chassis.execute_saber_rotation(strikes_requested=20)
+        self.assertEqual(result.strikes_delivered, 12)
+        self.assertTrue(result.governed)
+
+    def test_hela_crush_and_dual_necroblades(self):
+        chassis = GenosisChassis()
+        chassis.apply_preset("hela")
+        self.assertEqual(chassis.talon_crush(), 90.0)
+        self.assertEqual(chassis.arms.equipped_weapons, ["Necroblade-I", "Necroblade-II"])
+        self.assertEqual(chassis.cranium.reflex_enhancement, 4.0)
+        result = chassis.execute_saber_rotation(strikes_requested=20)
+        self.assertEqual(result.strikes_delivered, 20)
+        self.assertFalse(result.governed)
+
+    def test_rainbow_factory_auto_split_quad_wield(self):
+        chassis = GenosisChassis()
+        chassis.apply_preset("rainbow_factory")
+        self.assertTrue(chassis.arms.split_longitudinally)
+        self.assertEqual(chassis.arms.weapon_slots, 4)
+        self.assertEqual(len(chassis.arms.equipped_weapons), 4)
+        result = chassis.execute_saber_rotation(strikes_requested=25)
+        self.assertEqual(result.weapons_active, 4)
+        self.assertEqual(result.strikes_delivered, MAX_ROTATION_STRIKES)
+
+    def test_preset_swap_resets_loadout(self):
+        chassis = GenosisChassis()
+        chassis.apply_preset("rainbow_factory")  # 4 weapons, split
+        chassis.apply_preset("hela")  # must shed to 2 and interlock cleanly
+        self.assertTrue(chassis.arms.interlocked)
+        self.assertFalse(chassis.arms.split_longitudinally)
+        self.assertEqual(len(chassis.arms.equipped_weapons), 2)
+
+    def test_unknown_preset_raises(self):
+        with self.assertRaises(ValueError):
+            GenosisChassis().apply_preset("thanos")
+
+    def test_preset_name_case_insensitive(self):
+        chassis = GenosisChassis()
+        chassis.apply_preset("HELA")
+        self.assertEqual(chassis.cosmetics.preset, PRESETS["hela"].display_name)
+
+    def test_telemetry_includes_cosmetics(self):
+        chassis = GenosisChassis()
+        chassis.apply_preset("rainbow_factory")
+        telemetry = chassis.get_telemetry()
+        self.assertIn("cosmetics", telemetry)
+        self.assertEqual(
+            telemetry["cosmetics"]["paint_scheme"],
+            PRESETS["rainbow_factory"].paint_scheme,
+        )
 
 
 if __name__ == "__main__":
