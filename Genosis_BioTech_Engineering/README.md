@@ -119,7 +119,51 @@ Malformed blueprints raise `ValueError`; pre-cosmetic exports fall back to
 
 ---
 
-## 4. Usage
+## 4. Mission Simulation
+
+`MissionSimulator` deploys a configured unit into a scripted multi-wave
+engagement and produces a deterministic `MissionReport`.
+
+### Built-in scenarios (`MISSIONS` registry)
+| Key | Environment | Waves | Repair charges |
+| :--- | :--- | :--- | :--- |
+| `foundry_sweep` | ATMOSPHERIC | 3 | 2 |
+| `hull_breach` | VACUUM | 4 | 2 |
+| `drift_salvage` | ZERO_G | 5 (high threat) | 1 |
+
+### Engagement rules
+- **Preflight** — the mission environment must pass full `deploy()`
+  certification or the run reports `ABORTED_PREFLIGHT` before wave 1.
+- **Auto-armory** — an unarmed unit is issued the standard two-saber rack.
+- **Waves** — each wave demands `evasion_difficulty` strikes, delivered through
+  `execute_saber_rotation` (the unit's governor still caps every rotation).
+  Each exchange inflicts seeded-random damage scaled by `threat_rating`;
+  engaged non-WALK mobility halves incoming severity.
+- **Repairs** — between waves, a finite repair charge is auto-spent when any
+  subsystem drops below half certification.
+- **Disabled** — if frame integrity and repulsor output both fall below
+  operational thresholds, the mission ends as `UNIT_DISABLED`.
+- **Determinism** — one `random.Random(seed)` drives all rolls: identical
+  unit + mission + seed reproduces an identical report. `--seed` overrides.
+
+Reports appear in the house-style debrief dashboard and in telemetry/exports
+as `last_mission`. Custom missions register like presets:
+
+```python
+from genosis_biotech import MISSIONS, EncounterWave, MissionSpec
+
+MISSIONS["my_op"] = MissionSpec(
+    name="my_op",
+    environment="VACUUM",
+    waves=[EncounterWave(0.4, 16), EncounterWave(0.6, 24)],
+    repair_charges=1,
+    seed=99,
+)
+```
+
+---
+
+## 5. Usage
 
 ```powershell
 # Blueprint + diagnostic sweep (stock frame)
@@ -136,6 +180,10 @@ python genosis_biotech.py --preset doom --export blueprint.json
 
 # Restore a previously exported unit (preset, loadout, damage state)
 python genosis_biotech.py --import-blueprint blueprint.json
+
+# Run a mission (composes with --preset / --import-blueprint)
+python genosis_biotech.py --mission foundry_sweep --seed 42
+python genosis_biotech.py --preset hela --mission drift_salvage
 ```
 
 Deployment certification covers `ATMOSPHERIC`, `VACUUM`, and `ZERO_G`
@@ -144,14 +192,15 @@ invariant verdict.
 
 ---
 
-## 5. Testing
+## 6. Testing
 
 ```powershell
 python test_genosis_biotech.py -v
 ```
 
-44 unit tests across seven suites: arm mechanics, rotation governor, deployment
+55 unit tests across eight suites: arm mechanics, rotation governor, deployment
 & invariants, diagnostics & export, presets (registry contents, per-preset
 invariants, loadout resets on swap, case-insensitive lookup, telemetry
 cosmetics), field operations (damage floors, repair, mobility, vocablator,
-event log), and blueprint import round-trips.
+event log), blueprint import round-trips, and missions (deterministic replay,
+preflight aborts, repair accounting, governor enforcement, unit-disabled path).

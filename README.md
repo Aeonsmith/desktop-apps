@@ -15,8 +15,8 @@ The Infinite Circular Acoustic Illusion (Glue + Gluten Paradox). An interactive 
 - **Desktop Shortcut:** `C:\Users\ole_a\Desktop\Gluten Morgen in Vegas.lnk`
 
 ### 4. 🧬 Genosis BioTech Engineering (`Genosis_BioTech_Engineering/`)
-A combat-cyborg blueprint & diagnostics engine: Shecmatic duranium frame, internal repulsorlift, LX-44 "Dustin" quad-split arms with a 20-strike rotation governor, and themed presets (`doom`, `hela`, `rainbow_factory`) applying cosmetics, stat modifiers, and signature loadouts.
-- **Launch:** `python C:\Users\ole_a\Genosis_BioTech_Engineering\genosis_biotech.py --preset hela --demo`
+A combat-cyborg blueprint & diagnostics engine: Shecmatic duranium frame, internal repulsorlift, LX-44 "Dustin" quad-split arms with a 20-strike rotation governor, themed presets (`doom`, `hela`, `rainbow_factory`), field operations, and a deterministic mission simulator (`foundry_sweep`, `hull_breach`, `drift_salvage`).
+- **Launch:** `python C:\Users\ole_a\Genosis_BioTech_Engineering\genosis_biotech.py --preset hela --mission drift_salvage`
 - **Documentation:** `Genosis_BioTech_Engineering/README.md`
 
 ---
