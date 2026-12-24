@@ -9,10 +9,15 @@ An interactive 3D WebGL, Dirac spinor, metric decomposition, momentum tower, and
 An avant-garde, cubist interactive simulation exploring the entropic collapse of dogmatic structures, kinetic paradox economies, and macroeconomic identity arbitrage.
 - **Launch:** `Start-Process "C:\Users\ole_a\roller_skate_singularity_tycoon.html"`
 
-### 3. 🌐 ArtemisGag Network Monitor (`Scripts/ArtemisGag.cs` / `Desktop/ArtemisGag.exe`)
-A standalone utility and Windows logon task that verifies active network adapters on login and reminds you that you are connected via high-speed Ethernet (not Wi-Fi).
-- **Executable:** `C:\Users\ole_a\Desktop\ArtemisGag.exe`
-- **Documentation:** `Scripts/README.md`
+### 3. 🥐 Gluten Morgen in Vegas (`gluten_morgen_vegas.html`)
+The Infinite Circular Acoustic Illusion (Glue + Gluten Paradox). An interactive 360° HRTF binaural spatial synthesizer and Shepard-Risset infinite glissando engine.
+- **Launch:** `Start-Process "C:\Users\ole_a\gluten_morgen_vegas.html"`
+- **Desktop Shortcut:** `C:\Users\ole_a\Desktop\Gluten Morgen in Vegas.lnk`
+
+### 4. 🧬 Genosis BioTech Engineering (`Genosis_BioTech_Engineering/`)
+A combat-cyborg blueprint & diagnostics engine: Shecmatic duranium frame, internal repulsorlift, LX-44 "Dustin" quad-split arms with a 20-strike rotation governor, and themed presets (`doom`, `hela`, `rainbow_factory`) applying cosmetics, stat modifiers, and signature loadouts.
+- **Launch:** `python C:\Users\ole_a\Genosis_BioTech_Engineering\genosis_biotech.py --preset hela --demo`
+- **Documentation:** `Genosis_BioTech_Engineering/README.md`
 
 ---
 
